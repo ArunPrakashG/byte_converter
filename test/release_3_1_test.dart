@@ -55,6 +55,19 @@ void main() {
       expect(DataRate.parse('10 Mb/sec').bitsPerSecond, 1e7);
       expect(DataRate.parse('1 KB / 1 s').bytesPerSecond, 1000);
       expect(() => DataRate.parse('-5 Mbps'), throwsFormatException);
+      for (final standard in ByteStandard.values) {
+        double rate(String s) =>
+            DataRate.parse(s, standard: standard).bitsPerSecond;
+        for (final unit in ['Kb', 'Mb', 'MiB', 'Gbit']) {
+          expect(rate('60 $unit/min'), closeTo(rate('1 $unit/s'), 1e-3),
+              reason: '$standard $unit');
+        }
+      }
+    });
+
+    test('BigByteConverter tells bits from bytes', () {
+      expect(bigOf('8 b'), BigInt.one);
+      expect(bigOf('8 B'), BigInt.from(8));
     });
   });
 

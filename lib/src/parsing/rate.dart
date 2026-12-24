@@ -118,9 +118,8 @@ class _RateExpressionEvaluator {
   _ExprValue _resolveLiteral(_Token token) {
     final literal = _Literal(token.lexeme);
     // "Mbps" and "MB/s" before durations, which also end in "s".
-    if (literal.scan() &&
-        literal.hasUnit &&
-        _perSecond.hasMatch(literal.unitText)) {
+    final scanned = literal.scan() && literal.hasUnit;
+    if (scanned && _perSecond.hasMatch(literal.unitText)) {
       final rate = _rateFromLiteral(literal, standard);
       if (rate != null) return _ExprValue(rate.bitsPerSecond / 8.0, 1, -1);
     }
@@ -132,6 +131,14 @@ class _RateExpressionEvaluator {
         if (!e.message.startsWith('Unknown duration unit')) {
           throw FormatException(e.message, input, token.start);
         }
+      }
+    }
+    // "1 Kb/min" has to agree with "1 Kb/s", where bits are decimal in JEDEC.
+    if (scanned) {
+      final unit = _resolveUnit(
+          literal.source, literal.unitStart, literal.unitEnd, standard);
+      if (unit != null && unit.isBits) {
+        return _ExprValue(literal.times(unit.bytes), 1, 0);
       }
     }
     return _resolveSizeLiteral(token, input, standard, false);

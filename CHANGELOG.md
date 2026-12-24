@@ -6,7 +6,7 @@ A new parser and a new formatter. Sizes that were read or printed wrongly are no
 
 ### Results that change
 - **Expressions keep decimal units decimal.** `ByteConverter.parse('1 GB + 512 MB')` is 1,512,000,000 bytes. It was 1,500,000,000, because units inside an expression were read as 1024-based when the standard was SI. The same applies to `BigByteConverter` and to rates such as `1 KB / 250 µs`.
-- **JEDEC covers every unit.** `1 TB` under `ByteStandard.jedec` is 1024⁴ bytes (was 10¹²), and JEDEC rates like `1 MB/s` are 1024-based too.
+- **JEDEC covers every unit.** `1 TB` under `ByteStandard.jedec` is 1024⁴ bytes (was 10¹²), and JEDEC rates like `1 MB/s` are 1024-based too. So are bit sizes such as `1 Mb`. Bit rates such as `1 Mbps` stay decimal.
 - **Malformed numbers are rejected.** `1.2.3 GB`, `. GB` and `1 2 3 MB` used to give a size. Negative rates such as `-5 Mbps` are rejected as well.
 - **`parseLocalized` no longer guesses.** `5 foo` was read as 5 bytes, French `1,5 Go` as 1.5 bytes and German `1.234 MB` as 1.234 MB. The first now fails, the other two are 1.5 GB and 1,234 MB. Invalid input gives a failed result instead of an exception.
 - **`locale` works without setup.** `display.auto(locale: 'de')` prints `1,5 KB`. A formatter set with `registerHumanizeNumberFormatter` still wins.
@@ -27,7 +27,7 @@ A new parser and a new formatter. Sizes that were read or printed wrongly are no
 - Fraction digits: `maximumFractionDigits: 2` printed 1500 bytes as `1. KB`, and more than one digit was ignored when a minimum was set.
 - `1000 KB` is no longer printed by `gnu`, `fractional`, `fullWords`, `fuzzy`, `asTuple`, the screen reader text or the `fastHumanize` functions. They move up to `1 MB` as `auto` did.
 - `scientific()` printed 1000 bytes as `10.00 × 10²`, and `output.exponent` was one too low at some powers of ten.
-- `BigByteConverter` was cut off at 2⁶³ - 1 in `toHumanReadable`, `forceUnit: 'B'`, `asBigInt` and `largestWholeNumber`. Parsing is exact at any size, `fromJson` accepts numbers, and `alignmentSlack` returns the real gap.
+- `BigByteConverter` was cut off at 2⁶³ - 1 in `toHumanReadable`, `forceUnit: 'B'`, `asBigInt` and `largestWholeNumber`. `8 b` was read as 8 bytes. Parsing is exact at any size, `fromJson` accepts numbers, and `alignmentSlack` returns the real gap.
 - `ByteConverter` equality used whole bits, so 0.1 and 0.12 bytes were equal.
 - Precision outside 0 to 20 and very large values threw a `RangeError` or `UnsupportedError`.
 - **Web:** bit operations on sizes of 512 MiB and more. `isPowerOfTwo`, `popCount`, `testBit`, `setBit` and others gave wrong results, and `trailingZeroBits` could hang.
