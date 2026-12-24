@@ -11,9 +11,6 @@
 /// // Everything above plus statistics, streaming, bit operations,
 /// // validation, accumulators, interop and unit-name localization
 /// import 'package:byte_converter/byte_converter_full.dart';
-///
-/// // Built-in locale number formatting (no extra dependency)
-/// import 'package:byte_converter/byte_converter_lite.dart';
 /// ```
 ///
 /// This package has no runtime dependencies. To format numbers with
@@ -27,6 +24,9 @@ library;
 /// BigInt support for exascale+ values
 export 'src/big_byte_converter.dart';
 export 'src/big_data_rate.dart';
+
+/// Whole bytes at the cost of an int, with 10.mb and 1.5.gib
+export 'src/byte_size.dart';
 
 /// Core byte converter class
 export 'src/byte_converter_base.dart';

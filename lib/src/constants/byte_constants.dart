@@ -22,11 +22,11 @@ abstract class ByteConstants {
   // Physical Media
   // ============================================
 
-  /// 3.5" High Density Floppy Disk (1.44 MB)
-  static final floppy144 = ByteConverter.fromKiloBytes(1440);
+  /// 3.5" High Density Floppy Disk (sold as 1.44 MB, really 1440 KiB)
+  static final floppy144 = ByteConverter.fromKibiBytes(1440);
 
-  /// 3.5" Double Density Floppy Disk (720 KB)
-  static final floppy720 = ByteConverter.fromKiloBytes(720);
+  /// 3.5" Double Density Floppy Disk (720 KiB)
+  static final floppy720 = ByteConverter.fromKibiBytes(720);
 
   /// Zip Disk 100 MB
   static final zip100 = ByteConverter.fromMegaBytes(100);
@@ -62,11 +62,11 @@ abstract class ByteConstants {
   // Cloud Service Limits
   // ============================================
 
-  /// GitHub maximum file size (100 MB)
-  static final githubMaxFile = ByteConverter.fromMegaBytes(100);
+  /// GitHub maximum file size (100 MiB)
+  static final githubMaxFile = ByteConverter.fromMebiBytes(100);
 
-  /// GitHub recommended large file threshold (50 MB)
-  static final githubLargeFileWarning = ByteConverter.fromMegaBytes(50);
+  /// GitHub large file warning threshold (50 MiB)
+  static final githubLargeFileWarning = ByteConverter.fromMebiBytes(50);
 
   /// GitHub repository recommended limit (1 GB)
   static final githubRepoWarning = ByteConverter.fromGigaBytes(1);
@@ -162,14 +162,14 @@ abstract class ByteConstants {
   // Common Device Storage
   // ============================================
 
-  /// 32-bit address space limit (4 GB)
-  static final addressSpace32bit = ByteConverter.fromGigaBytes(4);
+  /// 32-bit address space limit (4 GiB)
+  static final addressSpace32bit = ByteConverter.fromGibiBytes(4);
 
-  /// FAT32 maximum file size (4 GB - 1 byte, rounded)
-  static final fat32MaxFile = ByteConverter.fromGigaBytes(4);
+  /// FAT32 maximum file size (4 GiB - 1 byte)
+  static final fat32MaxFile = ByteConverter(4294967295);
 
-  /// MBR partition limit (2 TB)
-  static final mbrPartitionLimit = ByteConverter.fromTeraBytes(2);
+  /// MBR partition limit with 512-byte sectors (2 TiB)
+  static final mbrPartitionLimit = ByteConverter.fromTebiBytes(2);
 
   // ============================================
   // Network

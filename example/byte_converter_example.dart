@@ -1,97 +1,43 @@
 import 'package:byte_converter/byte_converter.dart';
 
 void main() {
-  // ─────────────────────────────────────────────────────────────────────────
-  // Basic usage with namespace API (recommended)
-  // ─────────────────────────────────────────────────────────────────────────
+  // Sizes
+  const limit = ByteSize.megabytes(25);
+  final file = ByteSize(1536000);
+  print(file.format()); // 1.54 MB
+  print(file.format(standard: ByteStandard.iec)); // 1.46 MiB
+  print(file.format(locale: 'de')); // 1,54 MB
+  print(file < limit); // true
+  print((limit - file).format()); // 23.46 MB
+  print([3.mb, 700.kb, 1.2.gb].total.format()); // 1.2 GB
 
-  final fileSize = ByteConverter.fromMegaBytes(1536); // 1.5 GB
+  // Parsing
+  print(ByteSize.parse('1.5 GB').inBytes); // 1500000000
+  print(ByteSize.parse('2 GiB + 512 MiB').format()); // 2.68 GB
+  print(ByteSize.tryParse('five')); // null
+  print(ByteConverter.tryParse('12 zorks').error?.message);
+  // Unknown unit: zorks
 
-  // Display namespace - multiple formatting options
-  print('Auto: ${fileSize.display.auto()}'); // "1.5 GB"
-  print('Fuzzy: ${fileSize.display.fuzzy()}'); // "about 1.5 GB"
-  print('GNU: ${fileSize.display.gnu()}'); // "1.5G"
-  print('Scientific: ${fileSize.display.scientific()}'); // "1.5 × 10⁹ B"
-  print('Compound: ${fileSize.display.compound()}'); // "1 GB 536 MB"
+  // Speeds and transfer times
+  final line = DataRate.parse('100 Mbps');
+  print(line.toHumanReadableAuto(useBytes: true)); // 12.5 MB/s
+  print(1.5.gb.timeAt(line)); // 0:02:00.000000
 
-  // Storage namespace - disk alignment
-  print('Sectors: ${fileSize.storage.sectors}'); // 512-byte sectors
-  print('Blocks: ${fileSize.storage.blocks}'); // 4KB blocks
+  final plan = TransferPlan(
+    totalBytes: 1.gb.toConverter(),
+    rate: DataRate.megaBytesPerSecond(10),
+    transferredBytes: 400.mb.toConverter(),
+  );
+  print('${plan.percentComplete}%, ${plan.etaString()} left');
+  // 40.0%, 1m 0s left
 
-  // Rate namespace - network calculations
-  final rate = DataRate.megaBitsPerSecond(100);
-  print('Transfer time: ${fileSize.rate.transferTime(rate)}'); // Duration
+  // Other styles, on ByteConverter
+  final display = 1536.mb.toConverter().display;
+  print(display.fuzzy()); // about 1.54 GB
+  print(display.gnu()); // 1.5G
+  print(display.withCommas()); // 1,536,000,000 bytes
 
-  // Compare namespace - size comparisons
-  final total = ByteConverter.fromGigaBytes(10);
-  print('Percent of total: ${fileSize.compare.percentOf(total)}%'); // 15.0%
-  print('Progress: ${fileSize.compare.percentageBar(total)}'); // "██░░░░░░░░"
-
-  // Accessibility namespace - screen reader support
-  print('Screen reader: ${fileSize.accessibility.screenReader()}');
-
-  // Output namespace - serialization
-  print('As Map: ${fileSize.output.asMap}');
-
-  // ─────────────────────────────────────────────────────────────────────────
-  // Parsing - flexible string input
-  // ─────────────────────────────────────────────────────────────────────────
-
-  final parsed = ByteConverter.parse('2 GiB + 512 MiB'); // Expression support!
-  print(
-      '\nParsed expression: ${parsed.display.auto(standard: ByteStandard.iec)}');
-
-  // Safe parsing with diagnostics
-  final result = ByteConverter.tryParse('invalid');
-  if (!result.isSuccess) {
-    print('Parse error: ${result.error}');
-  }
-
-  // ─────────────────────────────────────────────────────────────────────────
-  // Data rates
-  // ─────────────────────────────────────────────────────────────────────────
-
-  print('\n--- Data Rates ---');
-  final download = DataRate.parse('100 Mbps');
-  print('Rate: ${download.toHumanReadableAuto()}');
-  print('As bytes: ${download.toHumanReadableAuto(useBytes: true)}');
-
-  // Transfer planning
-  final plan = fileSize.estimateTransfer(download);
-  print('ETA: ${plan.etaString()}');
-
-  // ─────────────────────────────────────────────────────────────────────────
-  // Math operations
-  // ─────────────────────────────────────────────────────────────────────────
-
-  print('\n--- Math Operations ---');
-  final file1 = ByteConverter.fromMegaBytes(100);
-  final file2 = ByteConverter.fromMegaBytes(50);
-  print('Sum: ${(file1 + file2).display.auto()}');
-  print('Diff: ${(file1 - file2).display.auto()}');
-
-  // ─────────────────────────────────────────────────────────────────────────
-  // BigInt for massive values (YB, ZB scale)
-  // ─────────────────────────────────────────────────────────────────────────
-
-  print('\n--- BigInt Examples ---');
-  final dataCenter = BigByteConverter.fromExaBytes(BigInt.from(5));
-  print('Data center: ${dataCenter.toHumanReadableAuto()}');
-
-  final cosmic = BigByteConverter.fromYottaBytes(BigInt.from(1));
-  print('Cosmic scale: ${cosmic.toHumanReadableAuto()}');
-
-  // BigInt math
-  final bigTotal = BigByteConverter.fromTeraBytes(BigInt.from(500)) +
-      BigByteConverter.fromTeraBytes(BigInt.from(300));
-  print('Large total: ${bigTotal.toHumanReadableAuto()}');
-
-  // ─────────────────────────────────────────────────────────────────────────
-  // Extensions on int/double
-  // ─────────────────────────────────────────────────────────────────────────
-
-  print('\n--- Extensions ---');
-  print('1.5.gigaBytes: ${1.5.gigaBytes.display.auto()}');
-  print(
-      '1024.mebiBytes: ${1024.mebiBytes.display.auto(standard: ByteStandard.iec)}');
+  // Sizes past 8 EiB
+  final data = BigByteConverter.fromExaBytes(BigInt.from(175000));
+  print(data.toHumanReadableAuto()); // 175 ZB
 }

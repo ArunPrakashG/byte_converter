@@ -1,19 +1,22 @@
 name: byte_converter
-description: High-performance byte and data-rate conversions with BigInt precision, expression parsing, transfer planning, storage profiles, and localization-ready formatting.
-version: 3.1.0
+description: Format, parse and calculate file sizes, byte counts and data rates. Fast, no dependencies, with 1.5.gb, KB or KiB, BigInt sizes, transfer times and 45 languages.
+version: 4.0.0
 homepage: https://github.com/ArunPrakashG/byte_converter
 repository: https://github.com/ArunPrakashG/byte_converter
 issue_tracker: https://github.com/ArunPrakashG/byte_converter/issues
-documentation: https://github.com/ArunPrakashG/byte_converter/wiki
+documentation: https://docs.arunprakashg.com/byte_converter/
 topics:
   - bytes
-  - data-conversion
+  - filesize
   - unit-conversion
   - formatting
   - bigint
 
+funding:
+  - https://buymeacoffee.com/arunprakashg
+
 environment:
-  sdk: ">=3.0.0 <4.0.0"
+  sdk: ">=3.3.0 <4.0.0"
 
 dev_dependencies:
   intl: ">=0.19.0 <0.21.0"

@@ -125,6 +125,35 @@ double parseSizeBytes(String input, ByteStandard standard, bool strictBits) {
       .valueInBytes;
 }
 
+/// [input] in whole bytes, a fraction rounded to the nearest byte. Null when it
+/// is not a size or does not fit in 64 bits.
+int? parseWholeBytes(String input, ByteStandard standard) {
+  const limit = 9223372036854775808.0; // 2^63
+  const exact = 9007199254740992.0; // 2^53
+  final literal = _Literal(input);
+  if (literal.scan()) {
+    final unit = _sizeUnitOf(literal, standard);
+    if (unit != null) {
+      final bytes = literal.times(unit.bytes);
+      if (bytes > -exact && bytes < exact) return bytes.round();
+      if (!(bytes.abs() <= limit)) return null;
+      final whole = literal.exactBytes(unit, RoundingMode.round);
+      return whole.bitLength > 63 ? null : whole.toInt();
+    }
+  }
+  if (!_containsExpressionOperators(input)) return null;
+  final normalized = _trimAndNormalize(input);
+  try {
+    final bytes =
+        _SizeExpressionEvaluator(input: normalized, standard: standard)
+            .evaluate<SizeUnit>()
+            .valueInBytes;
+    return bytes.abs() < limit ? bytes.round() : null;
+  } on FormatException {
+    return null;
+  }
+}
+
 /// Parses sizes such as "1.5 GB", "2GiB", "1e3 KB", "10M", "100 Mbit" and
 /// arithmetic on them ("1 GB + 512 MB").
 ///

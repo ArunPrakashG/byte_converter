@@ -172,7 +172,7 @@ class DataRate implements Comparable<DataRate> {
   String toHumanReadableAutoWith(ByteFormatOptions options) =>
       toHumanReadableAuto(
         standard: options.standard,
-        useBytes: options.useBytes,
+        useBytes: options.useBytes ?? false,
         precision: options.precision,
         showSpace: options.showSpace,
         nonBreakingSpace: options.nonBreakingSpace,
@@ -275,7 +275,8 @@ class DataRate implements Comparable<DataRate> {
   /// Placeholders:
   /// - 'U' = localized full unit name (e.g., megabytes)
   /// - 'u' = unit symbol (e.g., MB)
-  /// - a numeric mask like 0.## replaced by the value
+  /// - a numeric mask: 0.00 for exactly two decimals, 0.## for up to two, 0
+  ///   for none
   ///
   /// [per] controls the time unit denominator ('s', 'ms', 'min', 'h').
   String formatWith(String pattern,
@@ -290,9 +291,10 @@ class DataRate implements Comparable<DataRate> {
     };
     final scale = 1.0 / perSeconds;
     final baseBytesPerUnit =
-        (options.useBytes ? bytesPerSecond : bitsPerSecond / 8.0) / scale;
+        ((options.useBytes ?? false) ? bytesPerSecond : bitsPerSecond / 8.0) /
+            scale;
     final core = formatPattern(baseBytesPerUnit, pattern, options,
-        useBits: !options.useBytes, signToken: false);
+        useBits: !(options.useBytes ?? false), signToken: false);
     return '$core${_perSuffix(perSeconds)}';
   }
 
@@ -303,7 +305,7 @@ class DataRate implements Comparable<DataRate> {
       String per = 's'}) {
     return toHumanReadableAuto(
       standard: options.standard,
-      useBytes: options.useBytes,
+      useBytes: options.useBytes ?? false,
       precision: options.precision,
       showSpace: options.showSpace,
       nonBreakingSpace: options.nonBreakingSpace,

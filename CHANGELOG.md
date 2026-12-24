@@ -1,5 +1,34 @@
 # Changelog
 
+## 4.0.0 - 2026-12-24
+
+A new type for whole byte counts, `ByteSize`, and new documentation at [docs.arunprakashg.com/byte_converter](https://docs.arunprakashg.com/byte_converter/). `ByteConverter` stays and is not deprecated. Most apps only need Dart 3.3 to upgrade; see [Upgrading](https://docs.arunprakashg.com/byte_converter/upgrading/).
+
+### Breaking changes
+- **Dart 3.3 or newer** is required (Flutter 3.19). It was 3.0.
+- **`byte_converter_lite.dart` is gone.** Import `byte_converter.dart`, which has all of it. Unused code is removed from release builds either way.
+- **Options print bytes by default.** `display.format(options)` and `toHumanReadableAutoWith(options)` printed bits unless `useBytes: true` was set, although their documentation showed bytes. `ByteFormatOptions.useBytes` is now a `bool?`: left out, sizes print in bytes and rates in bits.
+- **Patterns follow their mask.** `display.pattern('0.00 u')` always shows two decimals, `0.##` up to two and `0` none. The digits in the mask used to be ignored.
+- **Corrected constants.** `ByteConstants` for floppy disks, FAT32, MBR partitions, the 32-bit address space and GitHub file limits had 1000-based values. They are the real 1024-based ones now.
+- `num` has the new getters `kb`, `mb`, `gb`, `tb`, `pb`, `kib`, `mib`, `gib`, `tib` and `pib`. If your own extension has one of these names, add `hide ByteSizeNumExtension` to the import.
+
+### Added
+- `ByteSize`, a whole number of bytes that is only an `int` at run time. It works in `const` code, compares, sorts, adds up, can be negative and is written to JSON as a number.
+- `10.mb`, `1.5.gib` and the like for making one.
+- `ByteSize.format` and `formatWith`, `parse` and `tryParse`, `chunks`, `percentOf`, `per` and `timeAt`, and `total` for a list of sizes.
+- `toByteSize()` on `ByteConverter` and `BigByteConverter`; `toConverter()` and `toBig()` go the other way.
+
+### Performance
+Compiled code on a Linux desktop, one call:
+
+| | `ByteConverter` | `ByteSize` |
+|---|---|---|
+| Format | 370 ns | 140 ns |
+| Parse | 124 ns | 115 ns |
+| Add | 64 ns | 7 ns |
+
+---
+
 ## 3.1.0 - 2026-12-24
 
 A new parser and a new formatter. Sizes that were read or printed wrongly are now right, parsing a simple size is about 50 times faster, and short forms like `10M` work. No API was removed, but some results change because the old ones were wrong. Read **Results that change** before upgrading.

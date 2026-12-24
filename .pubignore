@@ -1,6 +1,5 @@
 # Not part of the published package
 wiki/
-website/
 .scripts/
 .vscode/
 tool/

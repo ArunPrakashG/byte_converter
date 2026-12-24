@@ -169,6 +169,19 @@ String formatPattern(
   bool useBits = false,
   bool signToken = true,
 }) {
+  // The mask sets the decimals: 0.00 is always two, 0.## up to two, 0 none.
+  // Fraction digits in the options take precedence.
+  var min = options.minimumFractionDigits;
+  var max = options.maximumFractionDigits;
+  if (min == null && max == null) {
+    final mask = _patternMask.firstMatch(pattern)?[0];
+    if (mask != null) {
+      final dot = mask.indexOf('.');
+      final decimals = dot < 0 ? '' : mask.substring(dot + 1);
+      min = decimals.lastIndexOf('0') + 1;
+      max = decimals.length;
+    }
+  }
   final res = humanize(
     bytes,
     HumanizeOptions(
@@ -177,8 +190,8 @@ String formatPattern(
       precision: options.precision,
       separator: options.separator,
       spacer: '',
-      minimumFractionDigits: options.minimumFractionDigits,
-      maximumFractionDigits: options.maximumFractionDigits,
+      minimumFractionDigits: min,
+      maximumFractionDigits: max,
       truncate: options.truncate,
       signed: options.signed,
       forceUnit: options.forceUnit,
@@ -212,7 +225,8 @@ String formatPattern(
   });
 }
 
-final _patternToken = RegExp(r'0[#0.,]*|[UuS]');
+final _patternMask = RegExp(r'0[#0,]*(\.[#0]+)?');
+final _patternToken = RegExp(r'0[#0,]*(\.[#0]+)?|[UuS]');
 
 /// Parses "number unit" written for one locale. [decimal] is its decimal
 /// separator when known, and [resolveUnit] maps a local word to a symbol.

@@ -267,7 +267,7 @@ class ByteDisplayOptions {
   /// final size = ByteConverter.fromGigaBytes(1.5);
   /// print(size.display.auto()); // "1.5 GB"
   /// print(size.display.auto(standard: ByteStandard.iec)); // "1.4 GiB"
-  /// print(size.display.auto(precision: 3)); // "1.500 GB"
+  /// print(size.display.auto(minimumFractionDigits: 2)); // "1.50 GB"
   /// ```
   String auto({
     ByteStandard standard = ByteStandard.si,
@@ -330,7 +330,7 @@ class ByteDisplayOptions {
   /// ```
   String format(ByteFormatOptions options) => auto(
         standard: options.standard,
-        useBits: !options.useBytes,
+        useBits: !(options.useBytes ?? true),
         precision: options.precision,
         showSpace: options.showSpace,
         nonBreakingSpace: options.nonBreakingSpace,
@@ -352,13 +352,13 @@ class ByteDisplayOptions {
         zeroValue: options.zeroValue,
       );
 
-  /// Compound mixed-unit formatting, e.g., "1 GB 234 MB 12 KB".
+  /// Compound mixed-unit formatting, e.g., "1 GiB 234 MiB".
   ///
   /// This is the namespace equivalent of `ByteConverter.toHumanReadableCompound()`.
   ///
   /// ```dart
   /// final size = ByteConverter.fromMegaBytes(1536);
-  /// print(size.display.compound()); // "1 GB 512 MB"
+  /// print(size.display.compound()); // "1 GiB 440 MiB"
   /// ```
   String compound(
       {CompoundFormatOptions options = const CompoundFormatOptions()}) {
@@ -384,7 +384,8 @@ class ByteDisplayOptions {
   /// Pattern-based formatting with custom templates.
   ///
   /// Supported tokens:
-  /// - `0.00` or `0#` - numeric value
+  /// - `0.00` - the number with exactly two decimals; `0.##` with up to two;
+  ///   `0` without decimals
   /// - `u` - unit symbol (KB, MiB, Mb)
   /// - `U` - unit full word (localized when available)
   /// - `S` - sign (+, -, or space when signed is true)
@@ -392,7 +393,7 @@ class ByteDisplayOptions {
   /// ```dart
   /// final size = ByteConverter.fromMegaBytes(1.5);
   /// print(size.display.pattern('0.0 u'));   // "1.5 MB"
-  /// print(size.display.pattern('0.00 U')); // "1.50 Megabytes"
+  /// print(size.display.pattern('0.00 U')); // "1.50 megabytes"
   /// ```
   String pattern(String pattern,
           {ByteFormatOptions options = const ByteFormatOptions()}) =>

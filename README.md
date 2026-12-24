@@ -1,164 +1,124 @@
-<div align="center">
+# byte_converter
 
-# 🔢 ByteConverter
+[![pub package](https://img.shields.io/pub/v/byte_converter)](https://pub.dev/packages/byte_converter)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**A fast, comprehensive byte & data-rate conversion library for Dart**
+Byte sizes and data rates for Dart and Flutter. Format them, parse them, add and
+compare them, and work out how long a transfer takes. Works on every platform,
+with no dependencies.
 
-[![Pub Version](https://img.shields.io/pub/v/byte_converter?color=blue&logo=dart)](https://pub.dev/packages/byte_converter)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Dart 3](https://img.shields.io/badge/Dart-3.0+-0175C2?logo=dart)](https://dart.dev)
-
-[📖 Documentation](https://github.com/ArunPrakashG/byte_converter/wiki) · [🐛 Report Bug](https://github.com/ArunPrakashG/byte_converter/issues) · [💡 Request Feature](https://github.com/ArunPrakashG/byte_converter/issues)
-
-</div>
-
----
-
-## ✨ Features
-
-| | Feature | Description |
-|:-:|---------|-------------|
-| 📏 | **Multi-Standard** | SI (KB, MB, GB), IEC (KiB, MiB, GiB), and JEDEC support |
-| 🔍 | **Smart Parsing** | `"1.5 GB"`, `"10M"`, `"1e3 KB"`, `"2 GiB + 512 MiB"`, `"1,234 bytes"` |
-| 🔢 | **BigInt Support** | Arbitrary precision for massive values (YB, ZiB, and beyond) |
-| 🚀 | **Data Rates** | Full bits/bytes per second with transfer time estimation |
-| 🌍 | **Locales** | Number separators for about 45 languages, no `intl` needed: `"1,5 GB"`, `"12,34,567 B"` |
-| 🎯 | **Clean API** | Namespace-based: `display`, `storage`, `rate`, `compare`, `accessibility` |
-| ♿ | **Accessible** | Screen reader friendly output & ARIA labels |
-| 📊 | **Statistics** | Streaming quantiles, percentiles, and aggregation |
-
----
-
-## 🚀 Quick Start
-
-### Installation
-
-```yaml
-dependencies:
-  byte_converter: ^3.1.0
-```
-
-### Basic Usage
+**[Documentation](https://docs.arunprakashg.com/byte_converter/)**
 
 ```dart
 import 'package:byte_converter/byte_converter.dart';
 
 void main() {
-  // 📦 Create from any unit
-  final size = ByteConverter.fromGigaBytes(1.5);
-  
-  // 🎨 Display formats
-  print(size.display.auto());    // "1.5 GB"
-  print(size.display.fuzzy());   // "about 1.5 GB"
-  print(size.display.gnu());     // "1.5G"
-  
-  // 🔍 Parse strings (even expressions!)
-  final parsed = ByteConverter.parse('2 GiB + 512 MiB');
-  print(parsed.gigaBytes);       // 2.68435456
-  
-  // 🚀 Data rates & transfer estimation
-  final rate = DataRate.parse('100 Mbps');
-  final plan = size.estimateTransfer(rate);
-  print(plan.etaString());       // "2m 0s"
+  const limit = ByteSize.megabytes(25);
+  final file = ByteSize(1536000);
+
+  print(file.format()); // 1.54 MB
+  print(file < limit); // true
+  print((limit - file).format()); // 23.46 MB
+  print(ByteSize.parse('2 GiB + 512 MiB').format()); // 2.68 GB
 }
 ```
 
----
+## Install
 
-## 📦 Import Options
-
-```dart
-// 🎯 Core (most use cases)
-import 'package:byte_converter/byte_converter.dart';
-
-// 🔥 Full (statistics, streaming, interop)
-import 'package:byte_converter/byte_converter_full.dart';
+```sh
+dart pub add byte_converter
 ```
 
-> The package has **no runtime dependencies**. `locale: 'de'` works out of the
-> box. To use `package:intl` for the numbers instead, register a formatter once:
->
-> ```dart
-> registerHumanizeNumberFormatter((value, o) {
->   final locale = o.locale;
->   if (locale == null || locale.isEmpty) return ''; // '' = use the default
->   final f = NumberFormat.decimalPattern(locale)
->     ..minimumFractionDigits = o.minimumFractionDigits ?? 0
->     ..maximumFractionDigits =
->         o.maximumFractionDigits ?? o.minimumFractionDigits ?? o.precision;
->   return f.format(value);
-> });
-> ```
+Needs Dart 3.3 (Flutter 3.19) or newer.
 
----
+## Sizes
 
-## 🎯 Namespace API
+`ByteSize` is a whole number of bytes. At run time it is only an `int`, so it
+costs nothing extra, and the compiler still stops you from mixing sizes with
+plain numbers.
 
 ```dart
-final size = ByteConverter.fromMegaBytes(1536);
+10.mb; // 10,000,000 bytes
+1.5.gib; // 1,610,612,736 bytes
+const ByteSize.megabytes(25);
 
-// 🎨 Display - formatting options
-size.display.auto()        // "1.54 GB"
-size.display.fuzzy()       // "about 1.54 GB"
-size.display.scientific()  // "1.54 × 10⁹ B"
+final size = 1.5.gb;
+size.format(); // 1.5 GB
+size.format(standard: ByteStandard.iec); // 1.4 GiB
+size.format(locale: 'de'); // 1,5 GB
+size.inMegabytes; // 1500.0
 
-// 💾 Storage - disk alignment
-size.storage.sectors       // 3000000 (512B sectors)
-size.storage.blocks        // 375000 (4KB blocks)
-
-// 📡 Rate - network calculations
-size.rate.bitsPerSecond    // 12288000000.0
-size.rate.transferTime(rate) // Duration
-
-// 📊 Compare - size comparisons
-size.compare.percentOf(total)     // 15.0
-size.compare.percentageBar(total) // "███░░░░░░░░░░░░░░░░░" (20 chars)
-
-// ♿ Accessibility
-size.accessibility.screenReader() // "one point five four gigabytes"
+[3.mb, 700.kb].total.format(); // 3.7 MB
+400.mb.percentOf(1.gb); // 40.0
 ```
 
----
+`print(size)` gives the bare byte count. Call `format()` for text meant for
+people. [More about sizes](https://docs.arunprakashg.com/byte_converter/sizes/)
 
-## 🔁 Moving from `filesize`
-
-`filesize` divides by 1024 and writes KB, MB, GB. That is the JEDEC standard here:
+## Parsing
 
 ```dart
-// before
-filesize(123456789);    // "117.74 MB"
-filesize(1536, 0);      // "2 KB"
-
-// after
-ByteConverter(123456789).display.auto(standard: ByteStandard.jedec); // "117.74 MB"
-ByteConverter(1536).display.auto(standard: ByteStandard.jedec, precision: 0); // "2 KB"
+ByteSize.tryParse('1.5 GB'); // 1500000000
+ByteSize.tryParse('10M'); // 10000000
+ByteSize.tryParse('1e3 KB'); // 1000000
+ByteSize.tryParse('1,234 bytes'); // 1234
+ByteSize.tryParse('five'); // null
 ```
 
-The one difference is trailing zeros: `filesize(1536)` gives `1.50 KB`, this
-package gives `1.5 KB`. Set `minimumFractionDigits` and `maximumFractionDigits`
-to 2 to always show two digits.
+`ByteConverter.tryParse` also tells you what was wrong with the text.
+[More about parsing](https://docs.arunprakashg.com/byte_converter/parsing/)
 
-Leave `standard` out for decimal units (`123.46 MB`, what disk makers and macOS
-use), or pass `ByteStandard.iec` for `117.74 MiB`.
+## Speeds and transfer times
 
----
+```dart
+final line = DataRate.parse('100 Mbps');
 
-## 📚 Documentation
+line.toHumanReadableAuto(useBytes: true); // 12.5 MB/s
+1.5.gb.timeAt(line); // 0:02:00.000000
+250.mb.per(const Duration(seconds: 20)); // 100 Mb/s
+```
 
-| Resource | Description |
-|:---------|:------------|
-| 📖 [Wiki](https://github.com/ArunPrakashG/byte_converter/wiki) | Full documentation |
-| 🏁 [Getting Started](https://github.com/ArunPrakashG/byte_converter/wiki/Getting-Started) | Installation & setup |
-| 📝 [Usage Guide](https://github.com/ArunPrakashG/byte_converter/wiki/Usage) | Core functionality |
-| 🧰 [Utilities](https://github.com/ArunPrakashG/byte_converter/wiki/Utilities) | Advanced features |
-| 🔄 [Upgrading](CHANGELOG.md) | What changes in 3.1, and the 3.0 old → new API table |
+There are [transfer plans](https://docs.arunprakashg.com/byte_converter/rates/#progress-and-time-left)
+with progress, time left, pauses and changing speeds.
 
----
+## Which units
 
-<div align="center">
+| `ByteStandard` | One "kilo" is | Written as | Used by |
+|---|---|---|---|
+| `si` (default) | 1000 | KB, MB, GB | macOS, disk makers |
+| `iec` | 1024 | KiB, MiB, GiB | Linux tools |
+| `jedec` | 1024 | KB, MB, GB | Windows |
 
-**Made with ❤️ for the Dart community**
+## Also in the package
 
-[⭐ Star on GitHub](https://github.com/ArunPrakashG/byte_converter) · [📦 View on pub.dev](https://pub.dev/packages/byte_converter)
+- [`BigByteConverter`](https://docs.arunprakashg.com/byte_converter/big-sizes/) for sizes past 8 EiB, exact to the byte.
+- [`ByteConverter`](https://docs.arunprakashg.com/byte_converter/converter/) for fractions of a byte, disk blocks,
+  comparisons and output for screen readers.
+- About 45 languages for number signs, and
+  [your own unit symbols](https://docs.arunprakashg.com/byte_converter/formatting/#languages).
+- [Percentiles, histograms and stream meters](https://docs.arunprakashg.com/byte_converter/statistics/) in
+  `byte_converter_full.dart`.
+- A [`bytec` command](https://docs.arunprakashg.com/byte_converter/command-line/) for the terminal.
 
-</div>
+## Speed
+
+Compiled code on a Linux desktop, one call:
+
+| | Time |
+|---|---|
+| `ByteSize.format()` | 140 ns |
+| `filesize(bytes)`, `filesize` package 2.0.1 | 330 ns |
+| `ByteSize.parse('1.54 GB')` | 115 ns |
+| Adding two sizes | 7 ns |
+
+[How this was measured](https://docs.arunprakashg.com/byte_converter/performance/)
+
+## Support
+
+If this package helps you, you can [buy me a coffee](https://buymeacoffee.com/arunprakashg).
+
+## Upgrading
+
+From 3.x: most apps only need Dart 3.3. From the `filesize` package: use
+`ByteSize(n).format(standard: ByteStandard.jedec)`. See
+[Upgrading](https://docs.arunprakashg.com/byte_converter/upgrading/) and the [changelog](CHANGELOG.md).
