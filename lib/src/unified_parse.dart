@@ -2,6 +2,7 @@ import '_parsing.dart';
 import 'big_byte_converter.dart';
 import 'byte_converter_base.dart';
 import 'byte_enums.dart';
+import 'locale_separators.dart';
 import 'localized_unit_names.dart';
 import 'parse_result.dart';
 
@@ -56,24 +57,19 @@ ParsedByteSize parseByteSizeAuto(
   RoundingMode rounding = RoundingMode.round,
   double thresholdBytes = 9.22e18, // ~2^63 for practical split
 }) {
-  // Use big-aware parsing for accurate detection across all units
-  final preview = parseSizeBig(input: input, standard: standard);
-  final bytes = preview.valueInBytes.abs();
-  if (bytes >= thresholdBytes) {
-    // reparse via Big path for better precision then round
-    final big = BigByteConverter.parse(
-      input,
-      standard: standard,
-      rounding: rounding,
-    );
-    return ParsedBig(big);
-  }
-  return ParsedNormal(ByteConverter(preview.valueInBytes));
+  final (:bytes, :info) =
+      parseSizeExact(input: input, standard: standard, rounding: rounding);
+  return info.valueInBytes.abs() >= thresholdBytes
+      ? ParsedBig(BigByteConverter(bytes))
+      : ParsedNormal(ByteConverter(info.valueInBytes));
 }
 
-/// Parses a size string using locale-aware unit words and number formats when
-/// available. Uses [resolveLocalizedUnitSymbol] and number normalization to
-/// reconstruct a canonical parse input before delegating to the core parser.
+/// Parses a size written for [locale]: its decimal and grouping separators and
+/// its unit words ("1,5 Go" and "1,5 gigaoctets" in French, "1,5 ГБ" in
+/// Russian, "1.234,5 MB" in German).
+///
+/// Units resolve through [resolveLocalizedUnitSymbol], then as the symbols
+/// [ByteConverter.parse] knows. Failures are returned, never thrown.
 ParseResult<ByteConverter> parseLocalized(
   String input, {
   String? locale,
@@ -86,38 +82,23 @@ ParseResult<ByteConverter> parseLocalized(
       error: const ParseError(message: 'Empty input'),
     );
   }
-  // Split numeric and unit parts heuristically
-  final m = RegExp(r'^\s*([+-]?[0-9\.,\u00A0_\s]+)\s*([\p{L}A-Za-z]+)?\s*$',
-          unicode: true)
-      .firstMatch(text);
-  if (m == null) {
-    return ParseResult.failure(
-      originalInput: input,
-      error: ParseError(message: 'Invalid format: $input'),
-      normalizedInput: text,
-    );
-  }
-  final numPart = (m.group(1) ?? '').trim();
-  final unitPartRaw = (m.group(2) ?? '').trim();
-
-  // Normalize number by inferring decimal separator (last of [.,]) and stripping grouping
-  String normalizedNumber = _normalizeLocalizedNumber(numPart);
-
-  String? resolvedSymbol;
-  if (unitPartRaw.isNotEmpty) {
-    resolvedSymbol = resolveLocalizedUnitSymbol(unitPartRaw, locale: locale);
-  }
-
-  final reconstructed = resolvedSymbol == null
-      ? normalizedNumber
-      : '$normalizedNumber $resolvedSymbol';
-
   try {
-    final r = parseSize<SizeUnit>(input: reconstructed, standard: standard);
-    final value = ByteConverter(r.valueInBytes);
+    final r = parseLocalizedSize(
+      text,
+      standard,
+      decimal: locale == null ? null : separatorsFor(locale)?.decimal,
+      resolveUnit: (word) => resolveLocalizedUnitSymbol(word, locale: locale),
+    );
+    if (r.valueInBytes < 0) {
+      return ParseResult.failure(
+        originalInput: input,
+        error: const ParseError(message: 'Bytes cannot be negative'),
+        normalizedInput: r.normalizedInput,
+      );
+    }
     return ParseResult.success(
       originalInput: input,
-      value: value,
+      value: ByteConverter(r.valueInBytes),
       normalizedInput: r.normalizedInput,
       detectedUnit: r.unitSymbol,
       isBitInput: r.isBitInput,
@@ -131,39 +112,7 @@ ParseResult<ByteConverter> parseLocalized(
         position: e.offset,
         exception: e,
       ),
-      normalizedInput: reconstructed,
+      normalizedInput: text,
     );
   }
-}
-
-String _normalizeLocalizedNumber(String input) {
-  var t = input.trim();
-  // Replace NBSP with space
-  t = t.replaceAll('\u00A0', ' ');
-  // Identify last separator
-  final lastDot = t.lastIndexOf('.');
-  final lastComma = t.lastIndexOf(',');
-  int decimalIndex = -1;
-  if (lastDot > lastComma) {
-    decimalIndex = lastDot;
-  } else {
-    decimalIndex = lastComma;
-  }
-  final sign = t.startsWith('-') ? '-' : (t.startsWith('+') ? '+' : '');
-  t = t.replaceFirst(RegExp(r'^[+-]'), '');
-  final digits = StringBuffer();
-  for (var i = 0; i < t.length; i++) {
-    final ch = t[i];
-    if (ch.codeUnitAt(0) >= 48 && ch.codeUnitAt(0) <= 57) {
-      digits.write(ch);
-    } else if (i == decimalIndex && (ch == '.' || ch == ',')) {
-      digits.write('.');
-    }
-    // ignore grouping and other letters/spaces
-  }
-  final s = digits.toString();
-  if (s.isEmpty) return '0';
-  // Ensure leading zero when starts with decimal
-  if (s.startsWith('.')) return '${sign}0$s';
-  return '$sign$s';
 }

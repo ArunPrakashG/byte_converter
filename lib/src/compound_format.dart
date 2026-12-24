@@ -2,6 +2,7 @@ import 'humanize_number_format.dart';
 import 'humanize_options.dart';
 
 import 'byte_enums.dart';
+import 'locale_separators.dart';
 import 'localized_unit_names.dart';
 
 /// Options controlling compound mixed-unit formatting, e.g. "1 GiB 234 MiB 12 KiB".
@@ -26,8 +27,8 @@ import 'localized_unit_names.dart';
 /// - [fullForm]: When true, unit symbols are replaced with localized full
 ///   names using [localizedUnitName] (bytes symbols remain uppercase, bits
 ///   lowercase). Optional [fullForms] can override per-name text.
-/// - [locale] and [useGrouping]: If [useGrouping] is true, integer values may
-///   be formatted using locale-aware thousands separators. This mainly affects
+/// - [locale] and [useGrouping]: If [useGrouping] is true, integer values are
+///   written with the thousands separators of [locale]. This mainly affects
 ///   IEC where unit counts can reach 1,023. SI counts are in 0..999 by
 ///   construction and typically do not display grouping.
 class CompoundFormatOptions {
@@ -80,7 +81,7 @@ class CompoundFormatOptions {
   final bool useGrouping;
 }
 
-String _pluralize(String symbol, double value, bool bits,
+String _pluralize(String symbol, int value, bool bits,
     {String? locale, Map<String, String>? overrides}) {
   if (!bits) {
     final n = localizedUnitName(symbol, locale: locale) ?? symbol;
@@ -96,121 +97,80 @@ String _pluralize(String symbol, double value, bool bits,
   }
 }
 
-/// Break a byte count (or bit count) into compound parts according to the chosen [CompoundFormatOptions.standard].
-/// Returns parts as pairs (value, symbol) from largest to smallest.
-List<(double, String)> _decompose(double quantity, CompoundFormatOptions opt) {
-  // Build unit tables based on standard & useBits
-  late final List<(double, String)> table;
-  switch (opt.standard) {
-    case ByteStandard.si:
-      table = opt.useBits
-          ? [
-              (1e30, 'qb'),
-              (1e27, 'rb'),
-              (1e24, 'yb'),
-              (1e21, 'zb'),
-              (1e18, 'eb'),
-              (1e15, 'pb'),
-              (1e12, 'tb'),
-              (1e9, 'gb'),
-              (1e6, 'mb'),
-              (1e3, 'kb'),
-              (1, 'b')
-            ]
-          : [
-              (1e30, 'QB'),
-              (1e27, 'RB'),
-              (1e24, 'YB'),
-              (1e21, 'ZB'),
-              (1e18, 'EB'),
-              (1e15, 'PB'),
-              (1e12, 'TB'),
-              (1e9, 'GB'),
-              (1e6, 'MB'),
-              (1e3, 'KB'),
-              (1, 'B')
-            ];
-      break;
-    case ByteStandard.iec:
-      const k = 1024.0;
-      table = opt.useBits
-          ? [
-              (k * k * k * k * k * k * k * k, 'yib'),
-              (k * k * k * k * k * k * k, 'zib'),
-              (k * k * k * k * k * k, 'eib'),
-              (k * k * k * k * k, 'pib'),
-              (k * k * k * k, 'tib'),
-              (k * k * k, 'gib'),
-              (k * k, 'mib'),
-              (k, 'kib'),
-              (1, 'b'),
-            ]
-          : [
-              (k * k * k * k * k * k * k * k, 'YiB'),
-              (k * k * k * k * k * k * k, 'ZiB'),
-              (k * k * k * k * k * k, 'EiB'),
-              (k * k * k * k * k, 'PiB'),
-              (k * k * k * k, 'TiB'),
-              (k * k * k, 'GiB'),
-              (k * k, 'MiB'),
-              (k, 'KiB'),
-              (1, 'B'),
-            ];
-      break;
-    case ByteStandard.jedec:
-      const k = 1024.0;
-      // JEDEC primarily for bytes KB/MB/GB/TB; we’ll include B as smallest.
-      table = opt.useBits
-          ? [
-              // Bit decomposition under JEDEC isn’t standard; we’ll convert bits to bytes*8 and reuse SI bit symbols at the bottom.
-              (k * k * k * k, 'tb'), (k * k * k, 'gb'), (k * k, 'mb'),
-              (k, 'kb'), (1, 'b')
-            ]
-          : [
-              (k * k * k * k, 'TB'),
-              (k * k * k, 'GB'),
-              (k * k, 'MB'),
-              (k, 'KB'),
-              (1, 'B')
-            ];
-      break;
-  }
+const _prefixes = ['', 'K', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y', 'R', 'Q'];
 
-  // Determine stop unit if provided
-  int minIndex = table.length - 1;
-  if (opt.smallestUnit != null) {
-    final idx = table.indexWhere(
-        (e) => e.$2.toLowerCase() == opt.smallestUnit!.toLowerCase());
-    if (idx != -1) minIndex = idx;
-  }
+const double _maxExact = 9007199254740992.0; // 2^53
 
-  final parts = <(double, String)>[];
-  var remaining = quantity;
-  for (var i = 0; i < table.length; i++) {
-    final (base, sym) = table[i];
-    if (i < minIndex && remaining < base) continue;
-    final count = (remaining / base).floorToDouble();
-    if (count <= 0 && opt.zeroSuppress && parts.isEmpty) {
-      continue;
+String _symbol(int power, CompoundFormatOptions opt) {
+  final i = power > 0 && opt.standard == ByteStandard.iec ? 'i' : '';
+  final symbol = '${_prefixes[power]}${i}B';
+  return opt.useBits ? symbol.toLowerCase() : symbol;
+}
+
+/// Splits a quantity into (count, symbol) pairs, largest unit first.
+///
+/// Works on whole numbers only, so the parts always add up to the input:
+/// [whole] below 2^53, otherwise [quantity].
+List<(int, String)> _decompose(
+  int? whole,
+  BigInt? quantity,
+  CompoundFormatOptions opt,
+) {
+  final si = opt.standard == ByteStandard.si;
+  final ratio = si ? 1000 : 1024;
+  final top = si ? 10 : 8;
+
+  var smallest = 0;
+  final wanted = opt.smallestUnit?.toLowerCase();
+  if (wanted != null) {
+    for (var p = 0; p <= top; p++) {
+      if (_symbol(p, opt).toLowerCase() == wanted) smallest = p;
     }
-    if (count > 0 || !opt.zeroSuppress || i == minIndex) {
-      parts.add((count, sym));
-      remaining -= count * base;
+  }
+
+  final parts = <(int, String)>[];
+  var big = quantity ?? BigInt.zero;
+  var small = whole;
+  for (var p = top; p >= smallest; p--) {
+    final int count;
+    if (small == null) {
+      final base = BigInt.from(ratio).pow(p);
+      count = (big ~/ base).toInt();
+      big = big % base;
+      if (big.toDouble() < _maxExact) small = big.toInt();
+    } else {
+      final base = _power(ratio, p);
+      if (base > small) {
+        count = 0;
+      } else {
+        final b = base.toInt();
+        count = small ~/ b;
+        small -= count * b;
+      }
+    }
+    // The last unit is written even when empty if it was asked for by name.
+    final forced = p == smallest && wanted != null;
+    if (count > 0 || (forced && (!opt.zeroSuppress || parts.isNotEmpty))) {
+      parts.add((count, _symbol(p, opt)));
     }
     if (parts.length >= opt.maxParts) break;
   }
-  // If nothing was added, include smallest unit with zero
-  if (parts.isEmpty) {
-    final end = table[minIndex];
-    parts.add((0, end.$2));
-  }
+  if (parts.isEmpty) parts.add((0, _symbol(smallest, opt)));
   return parts;
 }
 
-/// Formats an integer part, grouping thousands. Uses the registered
-/// [HumanizeNumberFormatter] when a locale is set, otherwise English grouping.
+double _power(int ratio, int power) {
+  var r = 1.0;
+  for (var i = 0; i < power; i++) {
+    r *= ratio;
+  }
+  return r;
+}
+
+/// Formats an integer part, grouping thousands for the locale. A registered
+/// [HumanizeNumberFormatter] wins over the built-in separators.
 String _formatCompoundNumber(int value, CompoundFormatOptions opt) {
-  if (!opt.useGrouping) return value.toString();
+  if (!opt.useGrouping || value < 1000) return value.toString();
   final locale = opt.locale;
   final formatter = humanizeNumberFormatter;
   if (formatter != null && locale != null && locale.isNotEmpty) {
@@ -229,13 +189,9 @@ String _formatCompoundNumber(int value, CompoundFormatOptions opt) {
       // fall through to the default grouping
     }
   }
-  final digits = value.abs().toString();
-  final buf = StringBuffer(value < 0 ? '-' : '');
-  for (var i = 0; i < digits.length; i++) {
-    if (i > 0 && (digits.length - i) % 3 == 0) buf.write(',');
-    buf.write(digits[i]);
-  }
-  return buf.toString();
+  final sep = (locale == null ? null : separatorsFor(locale)) ??
+      const LocaleSeparators('.', ',');
+  return applySeparators('$value', sep);
 }
 
 /// Formats a byte quantity (in bytes) to a compound mixed-unit string.
@@ -247,7 +203,19 @@ String _formatCompoundNumber(int value, CompoundFormatOptions opt) {
 /// [CompoundFormatOptions.locale] (if provided) or the default locale.
 String formatCompound(double bytes, CompoundFormatOptions opt) {
   final quantity = opt.useBits ? (bytes * 8.0) : bytes;
-  final parts = _decompose(quantity, opt);
+  return quantity < _maxExact
+      ? _joinParts(_decompose(quantity.floor(), null, opt), opt)
+      : formatCompoundExact(BigInt.from(quantity), opt);
+}
+
+/// Like [formatCompound] for a whole [quantity] of any size, counted in bits
+/// when [CompoundFormatOptions.useBits] is set and in bytes otherwise.
+String formatCompoundExact(BigInt quantity, CompoundFormatOptions opt) {
+  final small = quantity.toDouble() < _maxExact ? quantity.toInt() : null;
+  return _joinParts(_decompose(small, quantity, opt), opt);
+}
+
+String _joinParts(List<(int, String)> parts, CompoundFormatOptions opt) {
   final locale = opt.locale;
   final fullForms = opt.fullForms;
   final unitTexts = parts.map((p) {
@@ -257,7 +225,7 @@ String formatCompound(double bytes, CompoundFormatOptions opt) {
         ? _pluralize(sym, value, opt.useBits,
             locale: locale, overrides: fullForms)
         : sym;
-    final numStr = _formatCompoundNumber(value.toInt(), opt);
+    final numStr = _formatCompoundNumber(value, opt);
     return '$numStr${opt.spacer}$name';
   }).toList();
   return unitTexts.join(opt.separator);

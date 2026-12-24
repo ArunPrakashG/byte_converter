@@ -5,7 +5,7 @@ void main() {
   group('Composite expressions', () {
     test('byte size arithmetic', () {
       final value = ByteConverter.parse('1 GB + 512 MB');
-      expect(value.asBytes(), closeTo(1.5 * 1000 * 1000 * 1000, 1));
+      expect(value.asBytes(), 1512000000);
 
       final rounded = ByteConverter.tryParse('2 * 512 MB');
       expect(rounded.isSuccess, isTrue);

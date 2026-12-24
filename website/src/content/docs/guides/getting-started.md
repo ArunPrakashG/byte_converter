@@ -13,7 +13,7 @@ Add the package to your `pubspec.yaml` file:
 
 ```yaml
 dependencies:
-  byte_converter: ^2.5.0
+  byte_converter: ^3.1.0
 ```
 
 Then run the following command in your terminal:
@@ -51,7 +51,7 @@ The library is modular, so you can import only what you need.
 | Import Path                                       | Best For...                                                                                  |
 | :------------------------------------------------ | :------------------------------------------------------------------------------------------- |
 | `package:byte_converter/byte_converter.dart`      | **Most Projects.** Includes core features like conversion, formatting, and data rates.       |
-| `package:byte_converter/byte_converter_lite.dart` | **Locale numbers.** Adds a built-in number formatter for en, de, fr, es, pt, ja, zh, ru (no `intl` needed).                         |
+| `package:byte_converter/byte_converter_lite.dart` | Not needed since 3.1: `locale:` works without it.                         |
 | `package:byte_converter/byte_converter_full.dart` | **Advanced Usage.** Adds statistics, streaming, bit operations, validation, accumulators, and interop adapters.              |
 
 ## Next Steps

@@ -45,6 +45,9 @@ class TransferPlan {
       return ByteConverter(0);
     }
     final seconds = elapsed.inMicroseconds / 1e6;
+    if (_schedule.isNotEmpty) {
+      return _clampToTotal(ByteConverter(_bitsAfter(seconds) / 8));
+    }
     final bytes = rate.bytesPerSecond * seconds;
     return _clampToTotal(ByteConverter(bytes));
   }
@@ -54,9 +57,14 @@ class TransferPlan {
     final existing = _elapsed;
     if (existing != null) return existing;
     final transferred = _transferredBytes;
-    if (transferred == null || rate.bitsPerSecond == 0) {
-      return Duration.zero;
+    if (transferred == null) return Duration.zero;
+    if (_schedule.isNotEmpty) {
+      final seconds = _walk(transferred.bytes * 8.0, 0, _throttle);
+      return seconds == null
+          ? Duration.zero
+          : Duration(microseconds: (seconds * 1e6).round());
     }
+    if (rate.bitsPerSecond == 0) return Duration.zero;
     final seconds = transferred.bytes / rate.bytesPerSecond;
     return Duration(microseconds: (seconds * 1e6).round());
   }
@@ -79,28 +87,75 @@ class TransferPlan {
 
   /// Estimated total duration at the effective rate (may be null if paused/zero rate).
   Duration? get estimatedTotalDuration {
-    final bps = _effectiveBitsPerSecond();
-    if (bps == 0) return null;
-    final totalSeconds = (totalBytes.bytes * 8.0) / bps;
-    return Duration(microseconds: (totalSeconds * 1e6).round());
+    final seconds = _secondsFor(totalBytes, 0, _throttle);
+    if (seconds == null) return null;
+    return Duration(microseconds: (seconds * 1e6).round());
   }
 
   /// Estimated remaining duration (may be null if paused/zero rate).
   Duration? get remainingDuration {
-    final bps = _effectiveBitsPerSecond();
-    if (bps == 0) return null;
-    final remainingSeconds = (remainingBytes.bytes * 8.0) / bps;
-    return Duration(microseconds: (remainingSeconds * 1e6).ceil());
+    final seconds = _secondsFor(remainingBytes, _position, _throttle);
+    if (seconds == null) return null;
+    return Duration(microseconds: (seconds * 1e6).ceil());
   }
 
-  /// Humanized ETA string. Returns [pending] if unknown, [done] if complete.
+  // Seconds into the schedule; irrelevant for a constant rate.
+  double get _position => _schedule.isEmpty ? 0 : elapsed.inMicroseconds / 1e6;
+
+  /// Seconds needed for [size] starting [from] seconds into the plan, or null
+  /// when it would never finish.
+  double? _secondsFor(ByteConverter size, double from, double factor) =>
+      _paused ? null : _walk(size.bytes * 8.0, from, factor);
+
+  double? _walk(double bits, double from, double factor) {
+    var left = bits;
+    var skip = from;
+    var seconds = 0.0;
+    for (final window in _schedule) {
+      var length = window.duration.inMicroseconds / 1e6;
+      if (skip >= length) {
+        skip -= length;
+        continue;
+      }
+      length -= skip;
+      skip = 0;
+      final bps = window.rate.bitsPerSecond * factor;
+      if (left <= bps * length) {
+        return bps == 0 ? seconds : seconds + left / bps;
+      }
+      left -= bps * length;
+      seconds += length;
+    }
+    final bps = rate.bitsPerSecond * factor;
+    return bps == 0 ? null : seconds + left / bps;
+  }
+
+  double _bitsAfter(double seconds) {
+    var left = seconds;
+    var bits = 0.0;
+    for (final window in _schedule) {
+      final length = window.duration.inMicroseconds / 1e6;
+      final bps = window.rate.bitsPerSecond * _throttle;
+      if (left <= length) return bits + bps * left;
+      bits += bps * length;
+      left -= length;
+    }
+    return bits + rate.bitsPerSecond * _throttle * left;
+  }
+
+  /// Humanized ETA such as "3d 1h", "2h 5m" or "42s". Returns [pending] if
+  /// unknown, [done] if complete.
   String etaString({String pending = 'pending', String done = 'done'}) {
     final remaining = remainingDuration;
     if (remaining == null) return pending;
     if (remaining.inMicroseconds <= 0) return done;
-    final hours = remaining.inHours;
+    final days = remaining.inDays;
+    final hours = remaining.inHours.remainder(24);
     final minutes = remaining.inMinutes.remainder(60);
     final seconds = remaining.inSeconds.remainder(60);
+    if (days > 0) {
+      return '${days}d ${hours}h';
+    }
     if (hours > 0) {
       return '${hours}h ${minutes}m';
     }
@@ -179,7 +234,10 @@ class RateWindow {
 
 /// Advanced controls: schedules, pause/resume, and throttling.
 extension TransferPlanAdvanced on TransferPlan {
-  /// Adds a [RateWindow] to the schedule used to compute effective rate.
+  /// Adds a [RateWindow] to the end of the schedule.
+  ///
+  /// Windows run one after another from the start of the transfer. Whatever is
+  /// left when the last one ends moves at the plan's nominal rate.
   void addRateWindow(RateWindow window) {
     if (window.duration <= Duration.zero) {
       throw ArgumentError('RateWindow duration must be positive');
@@ -203,24 +261,6 @@ extension TransferPlanAdvanced on TransferPlan {
     }
     _throttle = factor;
   }
-
-  double _effectiveBitsPerSecond() {
-    if (_paused) return 0.0;
-    // If schedule exists, compute weighted average bps across windows, then apply throttle.
-    if (_schedule.isNotEmpty) {
-      var totalMicros = 0;
-      var bits = 0.0;
-      for (final w in _schedule) {
-        final micros = w.duration.inMicroseconds;
-        totalMicros += micros;
-        bits += w.rate.bitsPerSecond * (micros / 1e6);
-      }
-      if (totalMicros == 0) return 0.0;
-      final avgBps = bits / (totalMicros / 1e6);
-      return avgBps * _throttle;
-    }
-    return rate.bitsPerSecond * _throttle;
-  }
 }
 
 /// Overhead-aware duration estimations.
@@ -229,21 +269,17 @@ extension TransferPlanOverhead on TransferPlan {
   ///
   /// The [overheadFraction] reduces the effective throughput by that fraction.
   Duration? estimatedTotalDurationWithOverhead(double overheadFraction) {
-    final baseBps = (_paused ? 0.0 : rate.bitsPerSecond) * _throttle;
-    if (baseBps == 0) return null;
-    final effBps = baseBps * (1.0 - overheadFraction.clamp(0.0, 1.0));
-    if (effBps == 0) return null;
-    final totalSeconds = (totalBytes.bytes * 8.0) / effBps;
-    return Duration(microseconds: (totalSeconds * 1e6).round());
+    final factor = _throttle * (1.0 - overheadFraction.clamp(0.0, 1.0));
+    final seconds = _secondsFor(totalBytes, 0, factor);
+    if (seconds == null) return null;
+    return Duration(microseconds: (seconds * 1e6).round());
   }
 
   /// Estimated remaining duration considering a simple overhead fraction.
   Duration? remainingDurationWithOverhead(double overheadFraction) {
-    final baseBps = (_paused ? 0.0 : rate.bitsPerSecond) * _throttle;
-    if (baseBps == 0) return null;
-    final effBps = baseBps * (1.0 - overheadFraction.clamp(0.0, 1.0));
-    if (effBps == 0) return null;
-    final remSeconds = (remainingBytes.bytes * 8.0) / effBps;
-    return Duration(microseconds: (remSeconds * 1e6).ceil());
+    final factor = _throttle * (1.0 - overheadFraction.clamp(0.0, 1.0));
+    final seconds = _secondsFor(remainingBytes, _position, factor);
+    if (seconds == null) return null;
+    return Duration(microseconds: (seconds * 1e6).ceil());
   }
 }

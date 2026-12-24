@@ -1,5 +1,58 @@
 # Changelog
 
+## 3.1.0 - 2026-12-24
+
+A new parser and a new formatter. Sizes that were read or printed wrongly are now right, parsing a simple size is about 50 times faster, and short forms like `10M` work. No API was removed, but some results change because the old ones were wrong. Read **Results that change** before upgrading.
+
+### Results that change
+- **Expressions keep decimal units decimal.** `ByteConverter.parse('1 GB + 512 MB')` is 1,512,000,000 bytes. It was 1,500,000,000, because units inside an expression were read as 1024-based when the standard was SI. The same applies to `BigByteConverter` and to rates such as `1 KB / 250 µs`.
+- **JEDEC covers every unit.** `1 TB` under `ByteStandard.jedec` is 1024⁴ bytes (was 10¹²), and JEDEC rates like `1 MB/s` are 1024-based too. So are bit sizes such as `1 Mb`. Bit rates such as `1 Mbps` stay decimal.
+- **Malformed numbers are rejected.** `1.2.3 GB`, `. GB` and `1 2 3 MB` used to give a size. Negative rates such as `-5 Mbps` are rejected as well.
+- **`parseLocalized` no longer guesses.** `5 foo` was read as 5 bytes, French `1,5 Go` as 1.5 bytes and German `1.234 MB` as 1.234 MB. The first now fails, the other two are 1.5 GB and 1,234 MB. Invalid input gives a failed result instead of an exception.
+- **`locale` works without setup.** `display.auto(locale: 'de')` prints `1,5 KB`. A formatter set with `registerHumanizeNumberFormatter` still wins.
+- **Transfer plans follow the schedule.** Rate windows are used in order, then the nominal rate. The plan used to average all windows, so 5 MB at 1 MB/s could be reported as more than 6 minutes when a slow window came later.
+- An unknown `forceUnit` throws `ArgumentError`. It used to print the raw byte count with that unit.
+- Halves are rounded on the exact decimal value, so 1005 bytes is `1.01 KB` (was `1 KB`).
+
+### Added
+- Short units and exponents: `10M`, `5k`, `2G`, `4Gi`, `1e3 KB`, `1.5e9`. A short unit follows the chosen standard.
+- `EB`, `ZB`, `YB`, `RB` and `QB` parse in `ByteConverter`, and every formatter goes beyond `PB`.
+- Rates accept `per second` and `/sec`, and numbers with grouping: `1,234,567 KB/s`.
+- Built-in separators for about 45 languages, including Indian grouping (`12,34,567`).
+- French (`Go`, `Mo`, `Kio`) and Cyrillic (`ГБ`, `Мбит`) unit symbols in `parseLocalized`.
+- `symbols` and `zeroValue` in `ByteFormatOptions` and `display.auto`, for custom unit symbols and a custom text for zero.
+- `formatCompoundExact` for `BigInt` sizes.
+
+### Fixed
+- Fraction digits: `maximumFractionDigits: 2` printed 1500 bytes as `1. KB`, and more than one digit was ignored when a minimum was set.
+- `1000 KB` is no longer printed by `gnu`, `fractional`, `fullWords`, `fuzzy`, `asTuple`, the screen reader text or the `fastHumanize` functions. They move up to `1 MB` as `auto` did.
+- `scientific()` printed 1000 bytes as `10.00 × 10²`, and `output.exponent` was one too low at some powers of ten.
+- `BigByteConverter` was cut off at 2⁶³ - 1 in `toHumanReadable`, `forceUnit: 'B'`, `asBigInt` and `largestWholeNumber`. `8 b` was read as 8 bytes. Parsing is exact at any size, `fromJson` accepts numbers, and `alignmentSlack` returns the real gap.
+- `ByteConverter` equality used whole bits, so 0.1 and 0.12 bytes were equal.
+- Precision outside 0 to 20 and very large values threw a `RangeError` or `UnsupportedError`.
+- **Web:** bit operations on sizes of 512 MiB and more. `isPowerOfTwo`, `popCount`, `testBit`, `setBit` and others gave wrong results, and `trailingZeroBits` could hang.
+- `BandwidthAccumulator.standardDeviation` was wrong for large values, and mixing `add` with `addAt` threw.
+- `BigByteStats.percentile` weighted samples by size instead of counting them. The P² estimator started from wrong positions.
+- `BigDataRate` transfer times lost everything below a second.
+- Compound output adds up to the exact size and has no trailing zero part. ETAs above a day read `3d 1h` (was `73h 0m`).
+
+### Performance
+Compiled code on a Linux desktop, compared with 3.0.0:
+
+| | 3.0.0 | 3.1.0 |
+|---|---|---|
+| `ByteConverter.parse`, one size | 4,060 ns | 75 ns |
+| `DataRate.parse('100 Mbps')` | 5,590 ns | 500 ns |
+| Expression with two sizes | 10,200 ns | 3,200 ns |
+| `display.auto()` | 273 ns | 249 ns |
+| `display.auto()` in bits | 491 ns | 246 ns |
+| `TDigest.add` | 8,500 ns or more | 125 to 255 ns |
+
+### Internal
+- Random sizes are formatted and parsed back in the test suite, on the Dart VM and in Chrome.
+
+---
+
 ## 3.0.0 - 2026-10-04
 
 Fixes for several real formatting/parsing bugs, a much smaller dependency and API surface, and CI. Read **Breaking changes** before upgrading.

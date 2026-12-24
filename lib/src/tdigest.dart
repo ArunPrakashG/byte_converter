@@ -1,5 +1,3 @@
-// no imports
-
 /// Lightweight t-digest implementation for streaming quantile estimation.
 ///
 /// Keeps sorted centroids and greedily compresses using a size bound based on
@@ -13,7 +11,11 @@ class TDigest {
   /// Target compression parameter controlling cluster sizes.
   final int compression;
   final List<_Centroid> _centroids = <_Centroid>[];
+  // New samples wait here and are merged in batches, which keeps [add] cheap.
+  final List<_Centroid> _pending = <_Centroid>[];
   double _count = 0;
+  double _min = double.infinity;
+  double _max = double.negativeInfinity;
 
   /// Total weight of all samples added.
   double get count => _count;
@@ -23,14 +25,10 @@ class TDigest {
     if (x.isNaN || x.isInfinite) return;
     if (w <= 0) return;
     _count += w;
-    // Insert in sorted order
-    final i = _lowerBound(x);
-    if (i < _centroids.length && (_centroids[i].mean - x).abs() <= 1e-12) {
-      _centroids[i].add(x, w);
-    } else {
-      _centroids.insert(i, _Centroid(x, w));
-    }
-    _compress();
+    if (x < _min) _min = x;
+    if (x > _max) _max = x;
+    _pending.add(_Centroid(x, w));
+    if (_pending.length >= compression * 5) _flush();
   }
 
   /// Adds all values from [values] with unit weight.
@@ -42,9 +40,10 @@ class TDigest {
 
   /// Estimates the value at quantile [q] where q is in [0,1].
   double quantile(double q) {
+    _flush();
     if (_centroids.isEmpty) return double.nan;
-    if (q <= 0) return _centroids.first.mean;
-    if (q >= 1) return _centroids.last.mean;
+    if (q <= 0) return _min;
+    if (q >= 1) return _max;
     final target = q * _count;
 
     // Precompute boundaries for interpolation
@@ -54,8 +53,8 @@ class TDigest {
       final c = _centroids[i];
       final prev = i > 0 ? _centroids[i - 1] : null;
       final next = i + 1 < _centroids.length ? _centroids[i + 1] : null;
-      lowerBounds[i] = prev == null ? c.mean : (prev.mean + c.mean) / 2;
-      upperBounds[i] = next == null ? c.mean : (c.mean + next.mean) / 2;
+      lowerBounds[i] = prev == null ? _min : (prev.mean + c.mean) / 2;
+      upperBounds[i] = next == null ? _max : (c.mean + next.mean) / 2;
     }
 
     var cum = 0.0;
@@ -71,6 +70,15 @@ class TDigest {
       cum = nextCum;
     }
     return _centroids.last.mean;
+  }
+
+  void _flush() {
+    if (_pending.isEmpty) return;
+    _centroids
+      ..addAll(_pending)
+      ..sort((a, b) => a.mean.compareTo(b.mean));
+    _pending.clear();
+    _compress();
   }
 
   void _compress() {
@@ -101,19 +109,6 @@ class TDigest {
     _centroids
       ..clear()
       ..addAll(merged);
-  }
-
-  int _lowerBound(double x) {
-    var lo = 0, hi = _centroids.length;
-    while (lo < hi) {
-      final mid = (lo + hi) >> 1;
-      if (_centroids[mid].mean < x) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
-    }
-    return lo;
   }
 }
 

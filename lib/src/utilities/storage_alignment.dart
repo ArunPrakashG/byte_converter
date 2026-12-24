@@ -88,8 +88,8 @@ class StorageNamespace {
   /// ```
   ByteConverter alignTo(int boundarySize) {
     if (boundarySize <= 0) return ByteConverter(_bytes);
-    final aligned = (_bytes / boundarySize).ceil() * boundarySize;
-    return ByteConverter(aligned.toDouble());
+    final rest = _bytes % boundarySize;
+    return ByteConverter(rest == 0 ? _bytes : _bytes - rest + boundarySize);
   }
 
   // ─────────────────────────────────────────────────────────────────────────

@@ -43,7 +43,7 @@ void main() {
         512,
       ];
       expect(BigByteStats.sum(items), BigInt.from(3584));
-      expect(BigByteStats.percentile(items, 50), closeTo(2048, 1e-6));
+      expect(BigByteStats.percentile(items, 50), closeTo(1024, 1e-6));
     });
 
     test('histogram', () {

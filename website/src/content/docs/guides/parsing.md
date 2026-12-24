@@ -5,43 +5,55 @@ Parse user input and strings into concrete converters and rates. Parsing is robu
 
 ## Sizes
 
-````dart
+```dart
 // SI (decimal) default
 final a = ByteConverter.parse('1.5 GB');
 
-// IEC (binary)
-final b = ByteConverter.parse('2 GiB', standard: ByteStandard.iec);
+// Binary units always mean 1024
+final b = ByteConverter.parse('2 GiB');
 
-// JEDEC binary with KB/MB/GB symbols
+// JEDEC: binary sizes with KB/MB/GB symbols
 final c = ByteConverter.parse('1 MB', standard: ByteStandard.jedec); // 1 MiB
 
-// Full-form words are supported
+// Full words, and bits
 final d = ByteConverter.parse('1.5 megabytes');
-
-// Bits are recognized (kb, Mb, gib, kib, etc.)
 final e = ByteConverter.parse('10 megabits');
 
-// Locale-aware: NBSP, underscore, comma as decimal
+// NBSP or underscore grouping, comma as decimal
+final f = ByteConverter.parse('1\u00A0234,56 KB');
+```
+
+### Short units and exponents
+
+```dart
+ByteConverter.parse('10M');    // 10 MB
+ByteConverter.parse('5k');     // 5 KB
+ByteConverter.parse('4Gi');    // 4 GiB
+ByteConverter.parse('1e3 KB'); // 1 MB
+ByteConverter.parse('1.5e9');  // 1.5 GB
+```
+
+A single letter follows the standard: `2G` is 2 GB by default and 2 GiB with `ByteStandard.iec` or `ByteStandard.jedec`.
 
 ### Locale-aware parsing (parseLocalized)
 
-Use localized unit names and localized number forms (e.g., commas as decimals) without enabling Intl:
+Reads the separators and unit names of a language. Import `byte_converter_full.dart`:
 
 ```dart
-disableDefaultLocalizedUnitNames();
+parseLocalized('1,5 Go', locale: 'fr').value;       // 1.5 GB
+parseLocalized('1.234 MB', locale: 'de').value;     // 1234 MB
+parseLocalized('1,5 ГБ', locale: 'ru').value;       // 1.5 GB
+parseLocalized('5 foo', locale: 'fr').isSuccess;    // false
+```
+
+Add your own unit words:
+
+```dart
 registerLocalizedUnitNames('xx', {'KB': 'kilox', 'B': 'bytex'});
 registerLocalizedSynonyms('xx', {'xk': 'KB', 'byte': 'B'});
+```
 
-final r = parseLocalized('1,5 kilox', locale: 'xx'); // -> 1.5 KB
-print(r.value!.display.auto(forceUnit: 'KB')); // 1.5 KB
-
-enableDefaultLocalizedUnitNames();
-````
-
-Fallback resolution: fr-FR → fr → en (if defaults are enabled).
-final f = ByteConverter.parse('1\u00A0234,56 KB');
-
-````
+Fallback order: fr-FR → fr → en (if the default names are enabled).
 
 ## Big sizes
 
@@ -50,7 +62,7 @@ final big = BigByteConverter.parse('1.2 GiB',
   standard: ByteStandard.iec,
   rounding: ByteRoundingMode.floor,
 );
-````
+```
 
 Rounding modes: `floor`, `ceil`, `round` (applies when the fractional value converts to bytes).
 
@@ -70,7 +82,9 @@ if (r.isBig) {
 ```dart
 final r1 = DataRate.parse('100 Mbps');
 final r2 = DataRate.parse('12.5 MB/s');
-final r3 = DataRate.parse('1 KiB/s', standard: ByteStandard.iec); // throws in SI
+final r3 = DataRate.parse('1 KiB/s', standard: ByteStandard.iec);
+final r4 = DataRate.parse('10 MB per second');
+final r5 = DataRate.parse('1,234,567 KB/s');
 ```
 
 Errors are thrown for invalid formats or units inconsistent with selected standard.
@@ -93,6 +107,7 @@ You can add/subtract/multiply/divide values; parentheses are supported. Rate lit
 
 ```dart
 ByteConverter.parse('(1 GiB + 512 MiB)');
+ByteConverter.parse('1 GB + 512 MB'); // 1512000000 bytes
 DataRate.parse('(100 Mbps + 50 Mbps) / 2');
 ```
 

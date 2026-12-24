@@ -171,7 +171,7 @@ void main() {
   group('Duration literal coverage', () {
     test('supports microsecond symbol', () {
       final rate = DataRate.parse('1 KB / 250 µs');
-      expect(rate.bytesPerSecond, closeTo(4096000, tolerance));
+      expect(rate.bytesPerSecond, closeTo(4000000, tolerance));
     });
 
     test('supports minute shorthand', () {

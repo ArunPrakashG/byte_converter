@@ -9,7 +9,7 @@ This summarizes the primary surface area. For full details, see code and tests.
 | -------------------------- | -------------------------------------------------------------------------------------------- |
 | `byte_converter.dart`      | Core: `ByteConverter`, `DataRate`, `BigByteConverter`, namespaces, extensions                |
 | `byte_converter_full.dart` | All: `ByteStats`, `TDigest`, `StreamInstrumentation`, `InteropAdapters`, `FormatterSnapshot` |
-| `byte_converter_lite.dart` | Built-in locale number formatter (no `intl` needed)                                          |
+| `byte_converter_lite.dart` | Not needed since 3.1: `locale:` works without it                                          |
 
 ## Namespaces (Recommended API)
 

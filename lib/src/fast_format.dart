@@ -1,215 +1,63 @@
-library;
+import 'number_text.dart';
 
-/// Ultra-fast formatter for simple SI bytes use-cases.
-///
-/// Constraints:
-/// - Standard: SI
-/// - Units: B, KB, MB, GB, TB, PB (bytes only)
-/// - No locale/grouping, no NBSP, no signed, no fullForm, no fixedWidth.
-/// - Precision: [precision] digits (trailing zeros trimmed).
-///
-/// This bypasses general features and takes the fastest route.
-String fastHumanizeSiBytes(double bytes, {int precision = 2}) {
-  const tb = 1e12;
-  const gb = 1e9;
-  const mb = 1e6;
-  const kb = 1e3;
-  String sym;
-  double base;
-  if (bytes >= tb) {
-    base = tb;
-    sym = 'TB';
-  } else if (bytes >= gb) {
-    base = gb;
-    sym = 'GB';
-  } else if (bytes >= mb) {
-    base = mb;
-    sym = 'MB';
-  } else if (bytes >= kb) {
-    base = kb;
-    sym = 'KB';
-  } else {
-    base = 1.0;
-    sym = 'B';
+const _siBytes = [
+  'B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB', 'RB', 'QB', //
+];
+const _iecBytes = [
+  'B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB', 'ZiB', 'YiB', //
+];
+const _siBits = [
+  'b', 'Kb', 'Mb', 'Gb', 'Tb', 'Pb', 'Eb', 'Zb', 'Yb', 'Rb', 'Qb', //
+];
+
+String _fast(double x, double ratio, List<String> symbols, int precision) {
+  final last = symbols.length - 1;
+  final size = x.abs();
+  var i = 0;
+  var base = 1.0;
+  while (i < last && size >= base * ratio) {
+    base *= ratio;
+    i++;
   }
-  final v = bytes / base;
-  final s = _toFixedTrim(v, precision);
-  return '$s $sym';
+  final d = fitDigits(x / base, clampDigits(precision));
+  var q = roundScaled(x, base, d);
+  if (i < last && q.abs() >= ratio * kPow10[d]) {
+    q = roundScaled(x, base * ratio, d);
+    i++;
+  }
+  return '${scaledText(q, d)} ${symbols[i]}';
 }
 
-/// Ultra-fast formatter for simple IEC bytes use-cases.
-/// Units: B, KiB, MiB, GiB, TiB, PiB.
-String fastHumanizeIecBytes(double bytes, {int precision = 2}) {
-  const tib = 1099511627776.0; // 1024^4
-  const gib = 1073741824.0; // 1024^3
-  const mib = 1048576.0; // 1024^2
-  const kib = 1024.0; // 1024^1
-  String sym;
-  double base;
-  if (bytes >= tib) {
-    base = tib;
-    sym = 'TiB';
-  } else if (bytes >= gib) {
-    base = gib;
-    sym = 'GiB';
-  } else if (bytes >= mib) {
-    base = mib;
-    sym = 'MiB';
-  } else if (bytes >= kib) {
-    base = kib;
-    sym = 'KiB';
-  } else {
-    base = 1.0;
-    sym = 'B';
-  }
-  final v = bytes / base;
-  final s = _toFixedTrim(v, precision);
-  return '$s $sym';
-}
+double _seconds(String per) => switch (per) {
+      'ms' => 1e-3,
+      'min' => 60.0,
+      'h' => 3600.0,
+      _ => 1.0,
+    };
 
-/// Ultra-fast formatter for SI bits.
-String fastHumanizeSiBits(double bytes, {int precision = 2}) {
-  final bits = bytes * 8.0;
-  const tb = 1e12;
-  const gb = 1e9;
-  const mb = 1e6;
-  const kb = 1e3;
-  String sym;
-  double base;
-  if (bits >= tb) {
-    base = tb;
-    sym = 'Tb';
-  } else if (bits >= gb) {
-    base = gb;
-    sym = 'Gb';
-  } else if (bits >= mb) {
-    base = mb;
-    sym = 'Mb';
-  } else if (bits >= kb) {
-    base = kb;
-    sym = 'Kb';
-  } else {
-    base = 1.0;
-    sym = 'b';
-  }
-  final v = bits / base;
-  final s = _toFixedTrim(v, precision);
-  return '$s $sym';
-}
+/// Formats [bytes] in SI units (B, KB, MB ... QB) with up to [precision]
+/// decimals, trailing zeros trimmed. No locale, grouping or other options.
+String fastHumanizeSiBytes(double bytes, {int precision = 2}) =>
+    _fast(bytes, 1000, _siBytes, precision);
 
-/// Ultra-fast formatter for simple SI bytes-per-time use-cases.
-///
-/// Constraints:
-/// - Standard: SI
-/// - Units: B/s, KB/s, MB/s, GB/s, TB/s (bytes)
-/// - No locale/grouping, NBSP, signed, fullForm, fixedWidth.
-/// - Precision: [precision] digits (trailing zeros trimmed).
-/// - Time base: [per] in {'s','ms','min','h'}.
+/// Formats [bytes] in IEC units (B, KiB, MiB ... YiB) with up to [precision]
+/// decimals, trailing zeros trimmed.
+String fastHumanizeIecBytes(double bytes, {int precision = 2}) =>
+    _fast(bytes, 1024, _iecBytes, precision);
+
+/// Formats [bytes] as SI bits (b, Kb, Mb ... Qb) with up to [precision]
+/// decimals, trailing zeros trimmed.
+String fastHumanizeSiBits(double bytes, {int precision = 2}) =>
+    _fast(bytes * 8.0, 1000, _siBits, precision);
+
+/// Formats a byte rate in SI units ("12.5 MB/s") with up to [precision]
+/// decimals. [per] is the time base: 's', 'ms', 'min' or 'h'.
 String fastHumanizeSiRateBytesPerSecond(double bytesPerSecond,
-    {int precision = 2, String per = 's'}) {
-  double perSeconds;
-  switch (per) {
-    case 'ms':
-      perSeconds = 1e-3;
-      break;
-    case 'min':
-      perSeconds = 60.0;
-      break;
-    case 'h':
-      perSeconds = 3600.0;
-      break;
-    default:
-      perSeconds = 1.0;
-      break;
-  }
+        {int precision = 2, String per = 's'}) =>
+    '${_fast(bytesPerSecond * _seconds(per), 1000, _siBytes, precision)}/$per';
 
-  final value = bytesPerSecond * perSeconds;
-  const tb = 1e12;
-  const gb = 1e9;
-  const mb = 1e6;
-  const kb = 1e3;
-  String sym;
-  double base;
-  if (value >= tb) {
-    base = tb;
-    sym = 'TB';
-  } else if (value >= gb) {
-    base = gb;
-    sym = 'GB';
-  } else if (value >= mb) {
-    base = mb;
-    sym = 'MB';
-  } else if (value >= kb) {
-    base = kb;
-    sym = 'KB';
-  } else {
-    base = 1.0;
-    sym = 'B';
-  }
-  final v = value / base;
-  final s = _toFixedTrim(v, precision);
-  return '$s $sym/$per';
-}
-
-/// Ultra-fast formatter for simple SI bits-per-time use-cases.
-/// Units: b/s, Kb/s, Mb/s, Gb/s, Tb/s.
+/// Formats a bit rate in SI units ("100 Mb/s") with up to [precision]
+/// decimals. [per] is the time base: 's', 'ms', 'min' or 'h'.
 String fastHumanizeSiRateBitsPerSecond(double bitsPerSecond,
-    {int precision = 2, String per = 's'}) {
-  double perSeconds;
-  switch (per) {
-    case 'ms':
-      perSeconds = 1e-3;
-      break;
-    case 'min':
-      perSeconds = 60.0;
-      break;
-    case 'h':
-      perSeconds = 3600.0;
-      break;
-    default:
-      perSeconds = 1.0;
-      break;
-  }
-
-  final value = bitsPerSecond * perSeconds;
-  const tb = 1e12;
-  const gb = 1e9;
-  const mb = 1e6;
-  const kb = 1e3;
-  String sym;
-  double base;
-  if (value >= tb) {
-    base = tb;
-    sym = 'Tb';
-  } else if (value >= gb) {
-    base = gb;
-    sym = 'Gb';
-  } else if (value >= mb) {
-    base = mb;
-    sym = 'Mb';
-  } else if (value >= kb) {
-    base = kb;
-    sym = 'Kb';
-  } else {
-    base = 1.0;
-    sym = 'b';
-  }
-  final v = value / base;
-  final s = _toFixedTrim(v, precision);
-  return '$s $sym/$per';
-}
-
-String _toFixedTrim(double v, int precision) {
-  final intV = v.truncateToDouble();
-  if (v == intV) return intV.toInt().toString();
-  var s = v.toStringAsFixed(precision);
-  final dot = s.indexOf('.');
-  if (dot == -1) return s;
-  var end = s.length;
-  while (end > dot + 1 && s.codeUnitAt(end - 1) == 0x30) {
-    end--;
-  }
-  if (end == dot + 1) end = dot;
-  if (end == s.length) return s;
-  return s.substring(0, end);
-}
+        {int precision = 2, String per = 's'}) =>
+    '${_fast(bitsPerSecond * _seconds(per), 1000, _siBits, precision)}/$per';

@@ -5,7 +5,17 @@ This wiki summarizes changes. For authoritative release notes, see the repositor
 
 - GitHub: https://github.com/ArunPrakashG/byte_converter/blob/master/CHANGELOG.md
 
-## 3.0.0 (Latest)
+## 3.1.0 (Latest)
+
+- New parser: about 50 times faster for a simple size, reads `10M`, `4Gi`, `1e3 KB` and units up to `QB`, rejects malformed numbers.
+- `1 GB + 512 MB` is 1,512,000,000 bytes, and JEDEC `TB` is 1024-based.
+- `locale:` works without setup for about 45 languages.
+- `parseLocalized` reads local separators and units, and fails instead of guessing.
+- Fixes for fraction digits, `1000 KB`, sizes above 2⁶³, bit operations on the web, transfer schedules and statistics.
+
+See the repository changelog for the results that change.
+
+## 3.0.0
 
 - Zero runtime dependencies: `byte_converter_intl.dart` is removed; plug `intl` in with `registerHumanizeNumberFormatter` (see Formatting).
 - Removed deprecated `ByteConverter` members; use the `display`, `storage`, `rate`, `output` namespaces.

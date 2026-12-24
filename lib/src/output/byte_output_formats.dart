@@ -1,7 +1,7 @@
-import 'dart:math' as math;
-
+import '../_parsing.dart' show largestWholeUnit, scaleToUnit;
 import '../byte_converter_base.dart';
 import '../byte_enums.dart';
+import '../number_text.dart' show decimalExponent, fixedText;
 
 /// Provides structured output formats for programmatic use.
 ///
@@ -15,26 +15,19 @@ import '../byte_enums.dart';
 /// ```
 class ByteOutputFormats {
   /// Creates output formats for the given byte value.
-  const ByteOutputFormats(this._bytes, {this.standard = ByteStandard.si});
+  ///
+  /// Pass [exactBytes] when the count does not fit in a double exactly.
+  const ByteOutputFormats(
+    this._bytes, {
+    this.standard = ByteStandard.si,
+    BigInt? exactBytes,
+  }) : _exact = exactBytes;
 
   final double _bytes;
+  final BigInt? _exact;
 
-  /// The byte standard to use for unit calculations (SI or IEC).
+  /// The byte standard to use for unit calculations.
   final ByteStandard standard;
-
-  // Unit thresholds for SI
-  static const _kb = 1000.0;
-  static const _mb = _kb * 1000;
-  static const _gb = _mb * 1000;
-  static const _tb = _gb * 1000;
-  static const _pb = _tb * 1000;
-
-  // Unit thresholds for IEC
-  static const _kib = 1024.0;
-  static const _mib = _kib * 1024;
-  static const _gib = _mib * 1024;
-  static const _tib = _gib * 1024;
-  static const _pib = _tib * 1024;
 
   /// Returns the largest unit in which this size is at least one whole unit,
   /// together with the integer part of the value in that unit.
@@ -43,30 +36,15 @@ class ByteOutputFormats {
   /// `useBytes: false` the size is measured in bits instead (symbols `Kb`...).
   /// Example: 1536 B under SI -> `(value: 1, symbol: 'KB')`.
   ({int value, String symbol}) largestWholeNumber({bool useBytes = true}) {
-    final isBits = !useBytes;
-    final value = isBits ? _bytes * 8.0 : _bytes;
-    final (thresholds, symbols) = switch (standard) {
-      ByteStandard.si => (
-          const [1e12, 1e9, 1e6, 1e3],
-          const ['TB', 'GB', 'MB', 'KB'],
-        ),
-      ByteStandard.jedec => (
-          const [_tib, _gib, _mib, _kib],
-          const ['TB', 'GB', 'MB', 'KB'],
-        ),
-      ByteStandard.iec => (
-          const [_tib, _gib, _mib, _kib],
-          const ['TiB', 'GiB', 'MiB', 'KiB'],
-        ),
-    };
-    for (var i = 0; i < thresholds.length; i++) {
-      final unitValue = value / thresholds[i];
-      if (unitValue.floorToDouble() >= 1) {
-        final symbol = isBits ? symbols[i].replaceAll('B', 'b') : symbols[i];
-        return (value: unitValue.floor(), symbol: symbol);
-      }
+    final exact = _exact;
+    final BigInt quantity;
+    if (exact != null) {
+      quantity = useBytes ? exact : exact * BigInt.from(8);
+    } else {
+      quantity =
+          BigInt.from((useBytes ? _bytes : _bytes * 8.0).floorToDouble());
     }
-    return (value: value.floor(), symbol: isBits ? 'b' : 'B');
+    return largestWholeUnit(quantity, standard, useBits: !useBytes);
   }
 
   /// Returns the size as a list: [value, unit].
@@ -121,26 +99,22 @@ class ByteOutputFormats {
     if (_bytes < 1) return 0;
 
     if (standard == ByteStandard.iec) {
-      // Binary exponent
-      return (math.log(_bytes) / math.ln2).floor();
+      var n = 0;
+      for (var x = _bytes; x >= 2; x /= 2) {
+        n++;
+      }
+      return n;
     }
-
-    // SI decimal exponent (power of 10)
-    return (math.log(_bytes) / math.ln10).floor();
+    return decimalExponent(_bytes);
   }
 
   /// Returns the unit exponent level (0 for B, 1 for KB, 2 for MB, etc.).
   ///
   /// This is useful for sorting or grouping by magnitude.
-  int get unitLevel {
-    final base = standard == ByteStandard.iec ? 1024.0 : 1000.0;
-    if (_bytes == 0) return 0;
-    if (_bytes < base) return 0;
-    return (math.log(_bytes) / math.log(base)).floor();
-  }
+  int get unitLevel => scaleToUnit(_bytes, standard).power;
 
   /// Returns raw bytes as a BigInt for precision operations.
-  BigInt get asBigInt => BigInt.from(_bytes.round());
+  BigInt get asBigInt => _exact ?? BigInt.from(_bytes.roundToDouble());
 
   /// Returns the size formatted for JSON serialization.
   ///
@@ -155,8 +129,7 @@ class ByteOutputFormats {
   /// ```
   Map<String, dynamic> get asJson {
     final (value, unit) = _bestUnit();
-    final formatted =
-        value == value.round() ? '${value.round()} $unit' : '$value $unit';
+    final formatted = '${fixedText(value, 2)} $unit';
     return {
       'bytes': _bytes.round(),
       'formatted': formatted,
@@ -165,40 +138,15 @@ class ByteOutputFormats {
     };
   }
 
-  /// Returns the raw byte count as an integer.
+  /// Returns the raw byte count as an integer. Counts of 2^63 and above do not
+  /// fit; use [asBigInt] for those.
   int get asInt => _bytes.round();
 
   /// Returns the raw byte count as a double.
   double get asDouble => _bytes;
 
-  // Helper to determine best unit based on standard
   (double value, String unit) _bestUnit() {
-    if (standard == ByteStandard.iec) {
-      return _bestUnitIec();
-    }
-    return _bestUnitSi();
-  }
-
-  (double value, String unit) _bestUnitSi() {
-    if (_bytes >= _pb) return (_roundValue(_bytes / _pb), 'PB');
-    if (_bytes >= _tb) return (_roundValue(_bytes / _tb), 'TB');
-    if (_bytes >= _gb) return (_roundValue(_bytes / _gb), 'GB');
-    if (_bytes >= _mb) return (_roundValue(_bytes / _mb), 'MB');
-    if (_bytes >= _kb) return (_roundValue(_bytes / _kb), 'KB');
-    return (_bytes, 'B');
-  }
-
-  (double value, String unit) _bestUnitIec() {
-    if (_bytes >= _pib) return (_roundValue(_bytes / _pib), 'PiB');
-    if (_bytes >= _tib) return (_roundValue(_bytes / _tib), 'TiB');
-    if (_bytes >= _gib) return (_roundValue(_bytes / _gib), 'GiB');
-    if (_bytes >= _mib) return (_roundValue(_bytes / _mib), 'MiB');
-    if (_bytes >= _kib) return (_roundValue(_bytes / _kib), 'KiB');
-    return (_bytes, 'B');
-  }
-
-  // Round to 2 decimal places for clean output
-  double _roundValue(double value) {
-    return (value * 100).round() / 100;
+    final s = scaleToUnit(_bytes, standard);
+    return (s.power == 0 ? _bytes : s.rounded, s.symbol);
   }
 }

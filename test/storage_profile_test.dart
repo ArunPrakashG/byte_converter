@@ -62,8 +62,7 @@ void main() {
         profile,
         alignment: 'sector',
       );
-      expect(slack.asBytes > BigInt.zero, isTrue);
-      expect(slack.isAligned(profile, alignment: 'sector'), isTrue);
+      expect(slack.asBytes, BigInt.from(511));
     });
   });
 }

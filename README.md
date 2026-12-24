@@ -19,10 +19,10 @@
 | | Feature | Description |
 |:-:|---------|-------------|
 | 📏 | **Multi-Standard** | SI (KB, MB, GB), IEC (KiB, MiB, GiB), and JEDEC support |
-| 🔍 | **Smart Parsing** | Parse any format: `"1.5 GB"`, `"2 GiB + 512 MiB"`, `"1,234 bytes"` |
+| 🔍 | **Smart Parsing** | `"1.5 GB"`, `"10M"`, `"1e3 KB"`, `"2 GiB + 512 MiB"`, `"1,234 bytes"` |
 | 🔢 | **BigInt Support** | Arbitrary precision for massive values (YB, ZiB, and beyond) |
 | 🚀 | **Data Rates** | Full bits/bytes per second with transfer time estimation |
-| 🌍 | **9 Languages** | Built-in localization: EN, DE, FR, ES, PT, HI, JA, ZH, RU |
+| 🌍 | **Locales** | Number separators for about 45 languages, no `intl` needed: `"1,5 GB"`, `"12,34,567 B"` |
 | 🎯 | **Clean API** | Namespace-based: `display`, `storage`, `rate`, `compare`, `accessibility` |
 | ♿ | **Accessible** | Screen reader friendly output & ARIA labels |
 | 📊 | **Statistics** | Streaming quantiles, percentiles, and aggregation |
@@ -35,7 +35,7 @@
 
 ```yaml
 dependencies:
-  byte_converter: ^3.0.0
+  byte_converter: ^3.1.0
 ```
 
 ### Basic Usage
@@ -73,14 +73,10 @@ import 'package:byte_converter/byte_converter.dart';
 
 // 🔥 Full (statistics, streaming, interop)
 import 'package:byte_converter/byte_converter_full.dart';
-
-// 🪶 Locale-aware numbers without extra dependencies
-//    (built-in separators for en, de, fr, es, pt, ja, zh, ru)
-import 'package:byte_converter/byte_converter_lite.dart';
 ```
 
-> The package has **no runtime dependencies**. To format numbers with
-> `package:intl`, register a formatter once:
+> The package has **no runtime dependencies**. `locale: 'de'` works out of the
+> box. To use `package:intl` for the numbers instead, register a formatter once:
 >
 > ```dart
 > registerHumanizeNumberFormatter((value, o) {
@@ -124,6 +120,29 @@ size.accessibility.screenReader() // "one point five four gigabytes"
 
 ---
 
+## 🔁 Moving from `filesize`
+
+`filesize` divides by 1024 and writes KB, MB, GB. That is the JEDEC standard here:
+
+```dart
+// before
+filesize(123456789);    // "117.74 MB"
+filesize(1536, 0);      // "2 KB"
+
+// after
+ByteConverter(123456789).display.auto(standard: ByteStandard.jedec); // "117.74 MB"
+ByteConverter(1536).display.auto(standard: ByteStandard.jedec, precision: 0); // "2 KB"
+```
+
+The one difference is trailing zeros: `filesize(1536)` gives `1.50 KB`, this
+package gives `1.5 KB`. Set `minimumFractionDigits` and `maximumFractionDigits`
+to 2 to always show two digits.
+
+Leave `standard` out for decimal units (`123.46 MB`, what disk makers and macOS
+use), or pass `ByteStandard.iec` for `117.74 MiB`.
+
+---
+
 ## 📚 Documentation
 
 | Resource | Description |
@@ -132,7 +151,7 @@ size.accessibility.screenReader() // "one point five four gigabytes"
 | 🏁 [Getting Started](https://github.com/ArunPrakashG/byte_converter/wiki/Getting-Started) | Installation & setup |
 | 📝 [Usage Guide](https://github.com/ArunPrakashG/byte_converter/wiki/Usage) | Core functionality |
 | 🧰 [Utilities](https://github.com/ArunPrakashG/byte_converter/wiki/Utilities) | Advanced features |
-| 🔄 [Upgrading to 3.0](CHANGELOG.md) | Breaking changes and the old → new API table |
+| 🔄 [Upgrading](CHANGELOG.md) | What changes in 3.1, and the 3.0 old → new API table |
 
 ---
 

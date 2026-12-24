@@ -1,5 +1,33 @@
+import '../_parsing.dart' show HumanizeOptions, humanize;
 import '../big_byte_converter.dart';
 import '../byte_converter_base.dart';
+import '../byte_enums.dart';
+
+// On the web, ints are doubles and bitwise operators only see 32 bits, so the
+// operations below go through BigInt there.
+const bool _isWeb = identical(1, 1.0);
+
+ByteConverter _fromBigBits(BigInt bits) {
+  if (!bits.isValidInt) {
+    throw ArgumentError('The result does not fit in an int');
+  }
+  return ByteConverter.withBits(bits.toInt());
+}
+
+String _humanizeBits(double bits, ByteStandard standard, int precision) {
+  final ratio = standard == ByteStandard.si ? 1000 : 1024;
+  if (bits < ratio) return '${bits.toInt()} b';
+  return humanize(
+    bits / 8,
+    HumanizeOptions(
+      standard: standard,
+      useBits: true,
+      precision: precision,
+      minimumFractionDigits: precision,
+      useGrouping: false,
+    ),
+  ).text;
+}
 
 /// Provides bit-level operations and conversions for byte values.
 ///
@@ -56,8 +84,11 @@ class BitOperations {
   ///
   /// Useful for alignment checks and buffer sizing.
   bool get isPowerOfTwo {
-    final bytes = _converter.bytes.toInt();
-    return bytes > 0 && (bytes & (bytes - 1)) == 0;
+    var x = _converter.bytes.truncateToDouble();
+    while (x > 1) {
+      x /= 2;
+    }
+    return x == 1;
   }
 
   /// Whether the bit count is divisible by 8 (byte-aligned).
@@ -69,39 +100,32 @@ class BitOperations {
   /// Whether the byte count is double-word aligned (8 bytes / 64 bits).
   bool get isDoubleWordAligned => _converter.bytes.toInt() % 8 == 0;
 
-  /// The number of leading zero bits in the binary representation.
-  int get leadingZeroBits {
-    final bits = _converter.bits;
-    if (bits == 0) return 64;
-    return 63 - _calculateBitLength(bits);
-  }
+  /// The number of leading zero bits, counting the value as 64 bits wide.
+  int get leadingZeroBits => 64 - bitLength;
 
   /// The number of trailing zero bits in the binary representation.
   int get trailingZeroBits {
-    final bits = _converter.bits;
-    if (bits == 0) return 64;
-    int count = 0;
-    int value = bits;
-    while ((value & 1) == 0) {
+    var value = _converter.bits;
+    if (value == 0) return 64;
+    var count = 0;
+    while (value.isEven) {
       count++;
-      value >>= 1;
+      value ~/= 2;
     }
     return count;
   }
 
   /// The number of set bits (1s) in the binary representation.
   int get popCount {
-    int count = 0;
-    int value = _converter.bits;
-    while (value != 0) {
-      count += value & 1;
-      value >>= 1;
+    var count = 0;
+    for (var value = _converter.bits; value > 0; value ~/= 2) {
+      if (value.isOdd) count++;
     }
     return count;
   }
 
   /// The minimum number of bits needed to represent this value.
-  int get bitLength => _calculateBitLength(_converter.bits);
+  int get bitLength => _converter.bits.bitLength;
 
   // ============================================
   // Bit Manipulation
@@ -114,6 +138,7 @@ class BitOperations {
     if (index < 0 || index >= 64) {
       throw RangeError.range(index, 0, 63, 'index');
     }
+    if (_isWeb) return _fromBigBits(_big | (BigInt.one << index));
     final newBits = _converter.bits | (1 << index);
     return ByteConverter.withBits(newBits);
   }
@@ -123,6 +148,7 @@ class BitOperations {
     if (index < 0 || index >= 64) {
       throw RangeError.range(index, 0, 63, 'index');
     }
+    if (_isWeb) return _fromBigBits(_big & ~(BigInt.one << index));
     final newBits = _converter.bits & ~(1 << index);
     return ByteConverter.withBits(newBits);
   }
@@ -132,6 +158,7 @@ class BitOperations {
     if (index < 0 || index >= 64) {
       throw RangeError.range(index, 0, 63, 'index');
     }
+    if (_isWeb) return _fromBigBits(_big ^ (BigInt.one << index));
     final newBits = _converter.bits ^ (1 << index);
     return ByteConverter.withBits(newBits);
   }
@@ -141,20 +168,30 @@ class BitOperations {
     if (index < 0 || index >= 64) {
       throw RangeError.range(index, 0, 63, 'index');
     }
+    if (_isWeb) return (_big >> index).isOdd;
     return (_converter.bits & (1 << index)) != 0;
   }
 
   /// Returns a new ByteConverter with bits shifted left by [count].
+  ///
+  /// Throws [ArgumentError] when the result does not fit in an int.
   ByteConverter shiftLeft(int count) {
     if (count < 0) throw ArgumentError('Shift count cannot be negative');
-    return ByteConverter.withBits(_converter.bits << count);
+    if (_converter.bits == 0) return _converter;
+    if (count > 63) {
+      throw ArgumentError('The result does not fit in an int');
+    }
+    return _fromBigBits(_big << count);
   }
 
   /// Returns a new ByteConverter with bits shifted right by [count].
   ByteConverter shiftRight(int count) {
     if (count < 0) throw ArgumentError('Shift count cannot be negative');
+    if (_isWeb) return _fromBigBits(_big >> count);
     return ByteConverter.withBits(_converter.bits >> count);
   }
+
+  BigInt get _big => BigInt.from(_converter.bits);
 
   // ============================================
   // Alignment Helpers
@@ -164,34 +201,22 @@ class BitOperations {
   ///
   /// Useful for buffer allocation and alignment.
   ByteConverter get nextPowerOfTwo {
-    final bytes = _converter.bytes.toInt();
-    if (bytes <= 0) return ByteConverter(1);
-    if (isPowerOfTwo) return _converter;
-
-    int n = bytes - 1;
-    n |= n >> 1;
-    n |= n >> 2;
-    n |= n >> 4;
-    n |= n >> 8;
-    n |= n >> 16;
-    n |= n >> 32;
-    return ByteConverter((n + 1).toDouble());
+    final bytes = _converter.bytes;
+    var power = 1.0;
+    while (power < bytes) {
+      power *= 2;
+    }
+    return ByteConverter(power);
   }
 
-  /// Rounds down to the previous power of two.
+  /// Rounds down to the previous power of two (never below 1).
   ByteConverter get prevPowerOfTwo {
-    final bytes = _converter.bytes.toInt();
-    if (bytes <= 1) return ByteConverter(1);
-    if (isPowerOfTwo) return _converter;
-
-    int n = bytes;
-    n |= n >> 1;
-    n |= n >> 2;
-    n |= n >> 4;
-    n |= n >> 8;
-    n |= n >> 16;
-    n |= n >> 32;
-    return ByteConverter(((n + 1) >> 1).toDouble());
+    final bytes = _converter.bytes;
+    var power = 1.0;
+    while (power * 2 <= bytes) {
+      power *= 2;
+    }
+    return ByteConverter(power);
   }
 
   /// Aligns the byte count up to the specified [alignment].
@@ -199,17 +224,16 @@ class BitOperations {
   /// Example: `alignTo(4096)` for page alignment.
   ByteConverter alignTo(int alignment) {
     if (alignment <= 0) throw ArgumentError('Alignment must be positive');
-    final bytes = _converter.bytes.toInt();
-    final aligned = ((bytes + alignment - 1) ~/ alignment) * alignment;
-    return ByteConverter(aligned.toDouble());
+    final rest = _converter.bytes % alignment;
+    return rest == 0
+        ? _converter
+        : ByteConverter(_converter.bytes - rest + alignment);
   }
 
   /// Aligns down to the specified [alignment].
   ByteConverter alignDownTo(int alignment) {
     if (alignment <= 0) throw ArgumentError('Alignment must be positive');
-    final bytes = _converter.bytes.toInt();
-    final aligned = (bytes ~/ alignment) * alignment;
-    return ByteConverter(aligned.toDouble());
+    return ByteConverter(_converter.bytes - _converter.bytes % alignment);
   }
 
   /// Returns true if the byte count is aligned to [alignment] bytes.
@@ -289,46 +313,12 @@ class BitOperations {
   // ============================================
 
   /// Human-readable bit format (e.g., "8 Kb", "1.5 Mb").
-  String humanize({int precision = 2}) {
-    final bits = _converter.bits;
-    if (bits < 1000) {
-      return '$bits b';
-    } else if (bits < 1000000) {
-      return '${(bits / 1000).toStringAsFixed(precision)} Kb';
-    } else if (bits < 1000000000) {
-      return '${(bits / 1000000).toStringAsFixed(precision)} Mb';
-    } else {
-      return '${(bits / 1000000000).toStringAsFixed(precision)} Gb';
-    }
-  }
+  String humanize({int precision = 2}) =>
+      _humanizeBits(_converter.bits.toDouble(), ByteStandard.si, precision);
 
   /// Human-readable bit format using binary prefixes (Kib, Mib, Gib).
-  String humanizeIEC({int precision = 2}) {
-    final bits = _converter.bits;
-    if (bits < 1024) {
-      return '$bits b';
-    } else if (bits < 1048576) {
-      return '${(bits / 1024).toStringAsFixed(precision)} Kib';
-    } else if (bits < 1073741824) {
-      return '${(bits / 1048576).toStringAsFixed(precision)} Mib';
-    } else {
-      return '${(bits / 1073741824).toStringAsFixed(precision)} Gib';
-    }
-  }
-
-  // ============================================
-  // Private Helpers
-  // ============================================
-
-  static int _calculateBitLength(int value) {
-    if (value == 0) return 0;
-    int length = 0;
-    while (value != 0) {
-      length++;
-      value >>= 1;
-    }
-    return length;
-  }
+  String humanizeIEC({int precision = 2}) =>
+      _humanizeBits(_converter.bits.toDouble(), ByteStandard.iec, precision);
 }
 
 /// Provides bit-level operations for [BigByteConverter].
@@ -506,20 +496,8 @@ class BigBitOperations {
   // ============================================
 
   /// Human-readable bit format (e.g., "8 Kb", "1.5 Mb").
-  String humanize({int precision = 2}) {
-    final bits = _converter.bits;
-    if (bits < BigInt.from(1000)) {
-      return '$bits b';
-    } else if (bits < BigInt.from(1000000)) {
-      return '${(bits.toDouble() / 1000).toStringAsFixed(precision)} Kb';
-    } else if (bits < BigInt.from(1000000000)) {
-      return '${(bits.toDouble() / 1000000).toStringAsFixed(precision)} Mb';
-    } else if (bits < BigInt.from(1000000000000)) {
-      return '${(bits.toDouble() / 1000000000).toStringAsFixed(precision)} Gb';
-    } else {
-      return '${(bits.toDouble() / 1000000000000).toStringAsFixed(precision)} Tb';
-    }
-  }
+  String humanize({int precision = 2}) =>
+      _humanizeBits(_converter.bits.toDouble(), ByteStandard.si, precision);
 }
 
 /// Extension providing bit operations accessor for [ByteConverter].

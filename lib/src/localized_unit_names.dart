@@ -369,6 +369,49 @@ const Map<String, Map<String, String>> _defaultLocalizedUnits = {
   },
 };
 
+const _frenchAbbreviations = {
+  'o': 'B',
+  'ko': 'KB',
+  'mo': 'MB',
+  'go': 'GB',
+  'to': 'TB',
+  'po': 'PB',
+  'eo': 'EB',
+  'kio': 'KiB',
+  'mio': 'MiB',
+  'gio': 'GiB',
+  'tio': 'TiB',
+  'pio': 'PiB',
+};
+
+const _cyrillicAbbreviations = {
+  'б': 'B',
+  'кб': 'KB',
+  'мб': 'MB',
+  'гб': 'GB',
+  'тб': 'TB',
+  'пб': 'PB',
+  'эб': 'EB',
+  'киб': 'KiB',
+  'миб': 'MiB',
+  'гиб': 'GiB',
+  'тиб': 'TiB',
+  'бит': 'b',
+  'кбит': 'kb',
+  'мбит': 'mb',
+  'гбит': 'gb',
+  'тбит': 'tb',
+};
+
+const _abbreviations = {
+  'fr': _frenchAbbreviations,
+  'ru': _cyrillicAbbreviations,
+  'uk': _cyrillicAbbreviations,
+  'bg': _cyrillicAbbreviations,
+};
+
+final _bitSymbol = RegExp(r'^[KMGTPEZYRQ]i?b$');
+
 final Map<String, Map<String, String>> _customLocalizedUnits = {};
 final Map<String, Map<String, String>> _customLocalizedSynonyms = {};
 final Map<String, Map<String, String>> _customLocalizedSingular = {};
@@ -522,9 +565,19 @@ String? resolveLocalizedUnitSymbol(String token, {String? locale}) {
     }
   }
 
+  // Abbreviations people type: "Go", "Mo", "ГБ", "Мбит".
+  if (locale != null && _defaultsEnabled) {
+    final base = locale.toLowerCase().split(RegExp('[-_]')).first;
+    final short = _abbreviations[base]?[t];
+    if (short != null) return short;
+  }
+
   // 3) Fallback to English reverse lookup
   final en = tryReverse('en');
   if (en != null) return en;
+
+  // An explicit "Mb" or "Kib" means bits; the lookup below ignores case.
+  if (_bitSymbol.hasMatch(token)) return t;
 
   // 4) Also accept raw symbols in any case
   const allSymbols = [

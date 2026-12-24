@@ -1,13 +1,10 @@
-import 'dart:math' as math;
-
 import '_parsing.dart';
 import 'byte_converter_base.dart';
 import 'byte_enums.dart';
-import 'output/byte_output_formats.dart';
 import 'compound_format.dart';
 // ignore_for_file: non_constant_identifier_names, avoid_equals_and_hash_code_on_mutable_classes, prefer_constructors_over_static_methods
 import 'format_options.dart';
-import 'localized_unit_names.dart' show localizedUnitName;
+import 'number_text.dart';
 import 'parse_result.dart';
 import 'storage_profile.dart';
 
@@ -81,20 +78,29 @@ class BigByteConverter implements Comparable<BigByteConverter> {
   BigByteConverter.fromYobiBytes(BigInt value) : this(value * _YIB);
 
   // Factory constructor for JSON deserialization
-  /// Reconstructs a [BigByteConverter] from a JSON map produced by [toJson],
-  /// expecting a string-encoded integer value under the key `bytes`.
+  /// Reconstructs a [BigByteConverter] from a JSON map produced by [toJson].
+  /// `bytes` may be a string or a whole JSON number.
   ///
-  /// Throws [FormatException] if `bytes` cannot be parsed as a [BigInt].
+  /// Throws [FormatException] if `bytes` is not a whole number.
   factory BigByteConverter.fromJson(Map<String, dynamic> json) {
-    return BigByteConverter(BigInt.parse(json['bytes'] as String));
+    final raw = json['bytes'];
+    final value = switch (raw) {
+      String s => BigInt.tryParse(s),
+      int n => BigInt.from(n),
+      double d when d.isFinite && d == d.truncateToDouble() => BigInt.from(d),
+      _ => null,
+    };
+    if (value == null) {
+      throw FormatException('Expected a whole "bytes" value, got: $raw');
+    }
+    return BigByteConverter(value);
   }
 
   // Factory constructor from regular ByteConverter
-  /// Creates a [BigByteConverter] from a regular [ByteConverter], preserving
-  /// the byte count without precision loss by converting to [BigInt].
+  /// Creates a [BigByteConverter] from a regular [ByteConverter]. A fraction of
+  /// a byte is dropped.
   factory BigByteConverter.fromByteConverter(ByteConverter converter) {
-    final bytes = converter.asBytes();
-    return BigByteConverter(BigInt.from(bytes.toInt()));
+    return BigByteConverter(BigInt.from(converter.bytes.truncateToDouble()));
   }
 
   // Unit conversion constants (using BigInt)
@@ -382,8 +388,7 @@ class BigByteConverter implements Comparable<BigByteConverter> {
     }
   }
 
-  /// Returns the additional bytes required to reach the next alignment boundary
-  /// as defined by [profile]. The result is itself aligned to the boundary.
+  /// Returns the unused bytes left after aligning this value to [profile].
   BigByteConverter alignmentSlack(
     StorageProfile profile, {
     String? alignment,
@@ -395,15 +400,7 @@ class BigByteConverter implements Comparable<BigByteConverter> {
       rounding: rounding,
     );
     final diff = aligned._bytes - _bytes;
-    if (diff <= BigInt.zero) {
-      return BigByteConverter(BigInt.zero);
-    }
-    // Return slack expressed as an aligned quantity so that it satisfies alignment checks
-    // (i.e., a multiple of the requested block size).
-    final blockSize = BigInt.from(profile.blockSizeBytes(alignment));
-    final slackBlocks = (diff + blockSize - BigInt.one) ~/ blockSize;
-    final alignedSlackBytes = slackBlocks * blockSize;
-    return BigByteConverter(alignedSlackBytes);
+    return BigByteConverter(diff.isNegative ? BigInt.zero : diff);
   }
 
   /// Whether this value is already aligned to the specified [profile] bucket.
@@ -422,8 +419,11 @@ class BigByteConverter implements Comparable<BigByteConverter> {
   // String formatting
   /// Formats this value using an explicit [unit] and [precision].
   String toHumanReadable(BigSizeUnit unit, {int precision = 2}) {
-    final value = _convertToUnit(unit);
-    return '${_withPrecision(value, precision)}${_getUnitString(unit)}';
+    final text = precision < 0
+        ? _convertToUnit(unit).toString()
+        : exactQuotientText(
+            _bytes, _KB.pow(BigSizeUnit.B.index - unit.index), precision);
+    return '$text ${unit.name}';
   }
 
   /// Formats this value by automatically selecting the best unit according to
@@ -448,6 +448,8 @@ class BigByteConverter implements Comparable<BigByteConverter> {
     SiKSymbolCase siKSymbolCase = SiKSymbolCase.upperK,
     int? fixedWidth,
     bool includeSignInWidth = false,
+    Map<String, String>? symbols,
+    String? zeroValue,
   }) {
     final res = humanize(
       _bytes.toDouble(),
@@ -471,6 +473,8 @@ class BigByteConverter implements Comparable<BigByteConverter> {
         siKSymbolCase: siKSymbolCase,
         fixedWidth: fixedWidth,
         includeSignInWidth: includeSignInWidth,
+        symbols: symbols,
+        zeroValue: zeroValue,
       ),
     );
     return res.text;
@@ -498,12 +502,14 @@ class BigByteConverter implements Comparable<BigByteConverter> {
         siKSymbolCase: options.siKSymbolCase,
         fixedWidth: options.fixedWidth,
         includeSignInWidth: options.includeSignInWidth,
+        symbols: options.symbols,
+        zeroValue: options.zeroValue,
       );
 
   /// Compound mixed-unit formatting for Big values.
   String toHumanReadableCompound(
       {CompoundFormatOptions options = const CompoundFormatOptions()}) {
-    return formatCompound(_bytes.toDouble(), options);
+    return formatCompoundExact(options.useBits ? _bits : _bytes, options);
   }
 
   double _convertToUnit(BigSizeUnit unit) => switch (unit) {
@@ -520,49 +526,21 @@ class BigByteConverter implements Comparable<BigByteConverter> {
         BigSizeUnit.B => _bytes.toDouble(),
       };
 
-  String _getUnitString(BigSizeUnit unit) => switch (unit) {
-        BigSizeUnit.QB => ' QB',
-        BigSizeUnit.RB => ' RB',
-        BigSizeUnit.YB => ' YB',
-        BigSizeUnit.ZB => ' ZB',
-        BigSizeUnit.EB => ' EB',
-        BigSizeUnit.PB => ' PB',
-        BigSizeUnit.TB => ' TB',
-        BigSizeUnit.GB => ' GB',
-        BigSizeUnit.MB => ' MB',
-        BigSizeUnit.KB => ' KB',
-        BigSizeUnit.B => ' B',
-      };
-
-  BigSizeUnit _selectBestUnit() {
-    if (_bytes >= _QB) return BigSizeUnit.QB;
-    if (_bytes >= _RB) return BigSizeUnit.RB;
-    if (_bytes >= _YB) return BigSizeUnit.YB;
-    if (_bytes >= _ZB) return BigSizeUnit.ZB;
-    if (_bytes >= _EB) return BigSizeUnit.EB;
-    if (_bytes >= _PB) return BigSizeUnit.PB;
-    if (_bytes >= _TB) return BigSizeUnit.TB;
-    if (_bytes >= _GB) return BigSizeUnit.GB;
-    if (_bytes >= _MB) return BigSizeUnit.MB;
-    if (_bytes >= _KB) return BigSizeUnit.KB;
-    return BigSizeUnit.B;
-  }
-
-  String _withPrecision(double value, int precision) {
-    if (precision < 0) return value.toString();
-    // Handle whole numbers without decimal places
-    if (value % 1 == 0) return value.toInt().toString();
-    final factor = math.pow(10, precision);
-    final result = (value * factor).round() / factor;
-    return result.toString();
-  }
-
   // Override Object methods
   @override
   String toString() {
-    final unit = _selectBestUnit();
-    final value = _convertToUnit(unit);
-    return '${_withPrecision(value, 2)}${_getUnitString(unit)}';
+    var power = 0;
+    var base = BigInt.one;
+    while (power < 10 && _bytes >= base * _KB) {
+      base *= _KB;
+      power++;
+    }
+    var text = exactQuotientText(_bytes, base, 2);
+    if (text == '1000' && power < 10) {
+      text = '1';
+      power++;
+    }
+    return '$text ${BigSizeUnit.values[BigSizeUnit.B.index - power].name}';
   }
 
   @override
@@ -585,77 +563,8 @@ class BigByteConverter implements Comparable<BigByteConverter> {
 
   /// Pattern-based formatter. See [ByteConverter.formatWith] for token set.
   String formatWith(String pattern,
-      {ByteFormatOptions options = const ByteFormatOptions()}) {
-    final res = humanize(
-      _bytes.toDouble(),
-      HumanizeOptions(
-        standard: options.standard,
-        useBits: false,
-        precision: options.precision,
-        showSpace: true,
-        nonBreakingSpace: false,
-        fullForm: false,
-        separator: options.separator,
-        spacer: ' ',
-        minimumFractionDigits: options.minimumFractionDigits,
-        maximumFractionDigits: options.maximumFractionDigits,
-        truncate: options.truncate,
-        signed: options.signed,
-        forceUnit: options.forceUnit,
-        locale: options.locale,
-        useGrouping: options.useGrouping,
-        siKSymbolCase: options.siKSymbolCase,
-        fixedWidth: options.fixedWidth,
-        includeSignInWidth: options.includeSignInWidth,
-      ),
-    );
-    final symbol = res.symbol;
-    // Derive value by reformatting with no spacer and forced unit
-    final compact = humanize(
-      _bytes.toDouble(),
-      HumanizeOptions(
-        standard: options.standard,
-        useBits: false,
-        precision: options.precision,
-        showSpace: true,
-        nonBreakingSpace: false,
-        fullForm: false,
-        separator: options.separator,
-        spacer: '',
-        minimumFractionDigits: options.minimumFractionDigits,
-        maximumFractionDigits: options.maximumFractionDigits,
-        truncate: options.truncate,
-        signed: options.signed,
-        forceUnit: symbol,
-        locale: options.locale,
-        useGrouping: options.useGrouping,
-        siKSymbolCase: options.siKSymbolCase,
-        fixedWidth: options.fixedWidth,
-        includeSignInWidth: options.includeSignInWidth,
-      ),
-    ).text;
-    final valuePart = compact.substring(0, compact.length - symbol.length);
-    final unitSymbol = () {
-      if (symbol == 'KB' && options.siKSymbolCase == SiKSymbolCase.lowerK) {
-        return 'kB';
-      }
-      return symbol;
-    }();
-    String fullWord() {
-      final sym = unitSymbol;
-      final loc = options.locale ?? 'en';
-      return localizedUnitName(sym, locale: loc) ?? unitSymbol;
-    }
-
-    final numericRe = RegExp(r'0[#0\.,]*');
-    var out = pattern.replaceAll('U', fullWord()).replaceAll('u', unitSymbol);
-    final signChar = options.signed
-        ? (_bytes > BigInt.zero ? '+' : (_bytes < BigInt.zero ? '-' : ' '))
-        : '';
-    out = out.replaceAll('S', signChar);
-    out = out.replaceAll(numericRe, valuePart);
-    return out;
-  }
+          {ByteFormatOptions options = const ByteFormatOptions()}) =>
+      formatPattern(_bytes.toDouble(), pattern, options);
 
   /// Convenience that returns full-word localized unit names.
   String toFullWords({ByteFormatOptions options = const ByteFormatOptions()}) {
@@ -684,8 +593,8 @@ class BigByteConverter implements Comparable<BigByteConverter> {
   /// given [standard]. For example, 1536 B under SI becomes (1, 'KB').
   ({int value, String symbol}) largestWholeNumber(
       {ByteStandard standard = ByteStandard.si, bool useBytes = true}) {
-    return ByteOutputFormats(toByteConverter().bytes, standard: standard)
-        .largestWholeNumber(useBytes: useBytes);
+    return largestWholeUnit(useBytes ? _bytes : _bits, standard,
+        useBits: !useBytes);
   }
 
   /// Parses a size string into BigByteConverter using the given standard.
@@ -696,110 +605,12 @@ class BigByteConverter implements Comparable<BigByteConverter> {
     RoundingMode rounding = RoundingMode.round,
     bool strictBits = false,
   }) {
-    // Fast-path: integer numeric literal with known large units -> use BigInt math to avoid precision loss
-    final simple = RegExp(r'^\s*([+-]?\d+)\s*([A-Za-z]+)?\s*$');
-    final m = simple.firstMatch(input);
-    if (m != null) {
-      final numStr = m.group(1)!;
-      final unitStr = (m.group(2) ?? '').trim();
-      try {
-        final n = BigInt.parse(numStr);
-        if (unitStr.isEmpty || unitStr.toUpperCase() == 'B') {
-          return BigByteConverter(n);
-        }
-        final u = unitStr;
-        final isBit = u.isNotEmpty && u[u.length - 1] == 'b' && u != 'B';
-        final upper = u.toUpperCase();
-        // Bytes base maps (SI/IEC/JEDEC)
-        final Map<String, BigInt> byteBase = {
-          // SI
-          'KB': BigInt.from(10).pow(3),
-          'MB': BigInt.from(10).pow(6),
-          'GB': BigInt.from(10).pow(9),
-          'TB': BigInt.from(10).pow(12),
-          'PB': BigInt.from(10).pow(15),
-          'EB': BigInt.from(10).pow(18),
-          'ZB': BigInt.from(10).pow(21),
-          'YB': BigInt.from(10).pow(24),
-          'RB': BigInt.from(10).pow(27),
-          'QB': BigInt.from(10).pow(30),
-          // IEC
-          'KIB': BigInt.from(1024).pow(1),
-          'MIB': BigInt.from(1024).pow(2),
-          'GIB': BigInt.from(1024).pow(3),
-          'TIB': BigInt.from(1024).pow(4),
-          'PIB': BigInt.from(1024).pow(5),
-          'EIB': BigInt.from(1024).pow(6),
-          'ZIB': BigInt.from(1024).pow(7),
-          'YIB': BigInt.from(1024).pow(8),
-        };
-        // JEDEC (KB/MB/GB/TB as 1024^n). Only when standard == jedec or explicit expectation.
-        final Map<String, BigInt> jedecBase = {
-          'KB': BigInt.from(1024).pow(1),
-          'MB': BigInt.from(1024).pow(2),
-          'GB': BigInt.from(1024).pow(3),
-          'TB': BigInt.from(1024).pow(4),
-        };
-        // Bits base maps (SI/IEC)
-        final Map<String, BigInt> bitBase = {
-          'KB': BigInt.from(10).pow(3) ~/ BigInt.from(8),
-          'MB': BigInt.from(10).pow(6) ~/ BigInt.from(8),
-          'GB': BigInt.from(10).pow(9) ~/ BigInt.from(8),
-          'TB': BigInt.from(10).pow(12) ~/ BigInt.from(8),
-          'PB': BigInt.from(10).pow(15) ~/ BigInt.from(8),
-          'EB': BigInt.from(10).pow(18) ~/ BigInt.from(8),
-          'ZB': BigInt.from(10).pow(21) ~/ BigInt.from(8),
-          'YB': BigInt.from(10).pow(24) ~/ BigInt.from(8),
-          'RB': BigInt.from(10).pow(27) ~/ BigInt.from(8),
-          'QB': BigInt.from(10).pow(30) ~/ BigInt.from(8),
-          'KIB': BigInt.from(1024).pow(1) ~/ BigInt.from(8),
-          'MIB': BigInt.from(1024).pow(2) ~/ BigInt.from(8),
-          'GIB': BigInt.from(1024).pow(3) ~/ BigInt.from(8),
-          'TIB': BigInt.from(1024).pow(4) ~/ BigInt.from(8),
-          'PIB': BigInt.from(1024).pow(5) ~/ BigInt.from(8),
-          'EIB': BigInt.from(1024).pow(6) ~/ BigInt.from(8),
-          'ZIB': BigInt.from(1024).pow(7) ~/ BigInt.from(8),
-          'YIB': BigInt.from(1024).pow(8) ~/ BigInt.from(8),
-        };
-
-        BigInt? base;
-        if (isBit) {
-          final key = upper.endsWith('B')
-              ? upper.substring(0, upper.length - 1)
-              : upper;
-          base = bitBase[key];
-        } else {
-          base = byteBase[upper];
-          if (base == null && standard == ByteStandard.jedec) {
-            base = jedecBase[upper];
-          }
-        }
-
-        if (base != null) {
-          return BigByteConverter(n * base);
-        }
-      } catch (_) {
-        // fall through to generic path
-      }
-    }
-
-    // Generic path with double math and rounding
-    final r =
-        parseSizeBig(input: input, standard: standard, strictBits: strictBits);
-    final bytes = r.valueInBytes;
-    BigInt result;
-    switch (rounding) {
-      case RoundingMode.floor:
-        result = BigInt.from(bytes.floor());
-        break;
-      case RoundingMode.ceil:
-        result = BigInt.from(bytes.ceil());
-        break;
-      case RoundingMode.round:
-        result = BigInt.from(bytes.round());
-        break;
-    }
-    return BigByteConverter(result);
+    return BigByteConverter(parseSizeExact(
+      input: input,
+      standard: standard,
+      rounding: rounding,
+      strictBits: strictBits,
+    ).bytes);
   }
 
   /// Safe parsing variant that returns diagnostics instead of throwing exceptions.
@@ -810,23 +621,12 @@ class BigByteConverter implements Comparable<BigByteConverter> {
     bool strictBits = false,
   }) {
     try {
-      final r = parseSizeBig(
-          input: input, standard: standard, strictBits: strictBits);
-      if (r.valueInBytes.isNaN || r.valueInBytes.isInfinite) {
-        throw FormatException('Invalid numeric value in input: $input');
-      }
-      BigInt bytes;
-      switch (rounding) {
-        case RoundingMode.floor:
-          bytes = BigInt.from(r.valueInBytes.floor());
-          break;
-        case RoundingMode.ceil:
-          bytes = BigInt.from(r.valueInBytes.ceil());
-          break;
-        case RoundingMode.round:
-          bytes = BigInt.from(r.valueInBytes.round());
-          break;
-      }
+      final (:bytes, info: r) = parseSizeExact(
+        input: input,
+        standard: standard,
+        rounding: rounding,
+        strictBits: strictBits,
+      );
       if (bytes.isNegative) {
         return ParseResult.failure(
           originalInput: input,
