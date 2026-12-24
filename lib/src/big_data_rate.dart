@@ -43,8 +43,8 @@ class BigDataRate implements Comparable<BigDataRate> {
       BigDataRate.bitsPerSecond(value * BigInt.from(1024 * 1024 * 1024));
 
   /// Converts a [DataRate] to a [BigDataRate] by rounding to the nearest bit.
-  factory BigDataRate.fromDataRate(DataRate rate) =>
-      BigDataRate.bitsPerSecond(BigInt.from(rate.bitsPerSecond.round()));
+  factory BigDataRate.fromDataRate(DataRate rate) => BigDataRate.bitsPerSecond(
+      BigInt.from(rate.bitsPerSecond.roundToDouble()));
 
   /// Bits per second (BigInt).
   BigInt get bitsPerSecond => _bitsPerSecond;
@@ -56,11 +56,14 @@ class BigDataRate implements Comparable<BigDataRate> {
   /// Bytes per second (exact BigInt division by 8).
   BigInt get bytesPerSecondExact => _bitsPerSecond ~/ BigInt.from(8);
 
-  /// Duration to transfer [bytes] at this data rate.
+  /// Duration to transfer [bytes] at this data rate, rounded up to a
+  /// microsecond.
   Duration transferTimeForBytes(BigInt bytes) {
     if (_bitsPerSecond == BigInt.zero) return Duration.zero;
-    final seconds = bytes * BigInt.from(8) ~/ _bitsPerSecond;
-    return Duration(seconds: seconds.toInt());
+    final micros =
+        (bytes * BigInt.from(8000000) + _bitsPerSecond - BigInt.one) ~/
+            _bitsPerSecond;
+    return Duration(microseconds: micros.toInt());
   }
 
   /// Formats this rate using humanized units per second (appends '/s').
@@ -172,11 +175,11 @@ class BigDataRate implements Comparable<BigDataRate> {
     }
     switch (mode) {
       case RoundingMode.floor:
-        return BigInt.from(bitsPerSecond.floor());
+        return BigInt.from(bitsPerSecond.floorToDouble());
       case RoundingMode.ceil:
-        return BigInt.from(bitsPerSecond.ceil());
+        return BigInt.from(bitsPerSecond.ceilToDouble());
       case RoundingMode.round:
-        return BigInt.from(bitsPerSecond.round());
+        return BigInt.from(bitsPerSecond.roundToDouble());
     }
   }
 }
@@ -187,13 +190,7 @@ extension BigDataRatePlanning on BigDataRate {
   /// Returns the maximum bytes transferable within a time [window] at this
   /// data rate. Uses integer arithmetic to avoid rounding drift.
   BigByteConverter transferableBytes(Duration window) {
-    final seconds = BigInt.from(window.inSeconds);
-    final totalMicros = window.inMicroseconds;
-    final remainderMicros = totalMicros - window.inSeconds * 1000000;
-    final bitsFromSeconds = bitsPerSecond * seconds;
-    final bytesFromSeconds = bitsFromSeconds ~/ BigInt.from(8);
-    final bitsFromMicros = bitsPerSecond * BigInt.from(remainderMicros);
-    final bytesFromMicros = bitsFromMicros ~/ BigInt.from(8 * 1000000);
-    return BigByteConverter(bytesFromSeconds + bytesFromMicros);
+    final bits = bitsPerSecond * BigInt.from(window.inMicroseconds);
+    return BigByteConverter(bits ~/ BigInt.from(8 * 1000000));
   }
 }

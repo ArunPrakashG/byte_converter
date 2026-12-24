@@ -5,25 +5,22 @@ final _durationHintRegExp = RegExp(
   caseSensitive: false,
 );
 
+final _durationWord = RegExp(r'^[a-zµ]+$');
+
 bool _looksLikeDurationLiteral(String literal) {
   final lower = literal.trim().toLowerCase();
   return _durationHintRegExp.hasMatch(lower);
 }
 
 double _parseDurationLiteral(String literal) {
-  final text = _trimAndNormalize(literal).replaceAll('μ', 'µ');
-  final regex =
-      RegExp(r'^([+-]?[0-9\.,\u00A0_\s]+)?\s*([a-zµ]+)$', caseSensitive: false);
-  final match = regex.firstMatch(text);
-  if (match == null) {
+  final number = _Literal(literal);
+  final hasNumber = number.scan();
+  final unit = (hasNumber ? number.unitText : literal.trim())
+      .toLowerCase()
+      .replaceAll('μ', 'µ');
+  if (!_durationWord.hasMatch(unit)) {
     throw FormatException('Invalid duration literal: $literal');
   }
-  final numberStr = match.group(1);
-  final number = numberStr == null || numberStr.trim().isEmpty
-      ? 1.0
-      : double.parse(_normalizeNumber(numberStr));
-  final unitRaw = match.group(2)!.toLowerCase();
-  final unit = unitRaw.replaceAll('μ', 'µ');
   const factors = {
     'ns': 1e-9,
     'nanosecond': 1e-9,
@@ -56,9 +53,9 @@ double _parseDurationLiteral(String literal) {
   };
   final factor = factors[unit];
   if (factor == null) {
-    throw FormatException('Unknown duration unit: $unitRaw');
+    throw FormatException('Unknown duration unit: $unit');
   }
-  final seconds = number * factor;
+  final seconds = (hasNumber ? number.value : 1.0) * factor;
   if (seconds.isNaN || seconds.isInfinite) {
     throw FormatException('Duration evaluates to an invalid value: $literal');
   }

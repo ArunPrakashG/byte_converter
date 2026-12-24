@@ -116,14 +116,17 @@ extension ByteConverterNamespaces on ByteConverter {
 /// Mirrors the [ByteConverterNamespaces] extension but for BigInt-backed values.
 extension BigByteConverterNamespaces on BigByteConverter {
   /// Access alternative display formats (fuzzy, scientific, fractional, GNU).
-  ByteDisplayOptions get display => ByteDisplayOptions(bytes.toDouble());
+  ByteDisplayOptions get display =>
+      ByteDisplayOptions(bytes.toDouble(), exactBytes: bytes);
 
   /// Access structured output formats (array, tuple, map, exponent).
-  ByteOutputFormats get output => ByteOutputFormats(bytes.toDouble());
+  ByteOutputFormats get output =>
+      ByteOutputFormats(bytes.toDouble(), exactBytes: bytes);
 
   /// Access output formats with a specific standard.
   ByteOutputFormats outputWith(ByteStandard standard) =>
-      ByteOutputFormats(bytes.toDouble(), standard: standard);
+      ByteOutputFormats(bytes.toDouble(),
+          standard: standard, exactBytes: bytes);
 
   /// Access comparison utilities.
   ///

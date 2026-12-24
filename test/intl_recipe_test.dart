@@ -12,14 +12,16 @@ void main() {
   test('registering an intl-backed formatter localizes numbers', () {
     final size = ByteConverter(1500);
     String fmt() => size.display.auto(
-          locale: 'de_DE',
+          locale: 'en_AU',
           minimumFractionDigits: 1,
           maximumFractionDigits: 1,
         );
 
+    // en_AU writes 1.5; the marker shows which formatter produced the text.
     expect(fmt(), '1.5 KB');
-    registerHumanizeNumberFormatter(intlHumanizeFormatter);
-    expect(fmt(), '1,5 KB');
+    registerHumanizeNumberFormatter(
+        (v, o) => '~${intlHumanizeFormatter(v, o)}');
+    expect(fmt(), '~1.5 KB');
     clearHumanizeNumberFormatter();
     expect(fmt(), '1.5 KB');
   });

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../byte_converter_base.dart';
 import '../data_rate.dart';
 
@@ -27,7 +29,8 @@ class BandwidthAccumulator {
   final bool trackTimestamps;
 
   final List<ByteConverter> _samples = [];
-  final List<DateTime> _timestamps = [];
+  // One entry per sample, null when its time is not known.
+  final List<DateTime?> _timestamps = [];
   DateTime? _startTime;
 
   /// Adds a byte sample to the accumulator.
@@ -36,9 +39,7 @@ class BandwidthAccumulator {
   void add(ByteConverter sample) {
     _startTime ??= DateTime.now();
     _samples.add(sample);
-    if (trackTimestamps) {
-      _timestamps.add(DateTime.now());
-    }
+    _timestamps.add(trackTimestamps ? DateTime.now() : null);
   }
 
   /// Adds a byte sample with a specific timestamp.
@@ -50,8 +51,11 @@ class BandwidthAccumulator {
 
   /// Total accumulated bytes.
   ByteConverter get total {
-    if (_samples.isEmpty) return ByteConverter(0);
-    return _samples.reduce((a, b) => a + b);
+    var bytes = 0.0;
+    for (final sample in _samples) {
+      bytes += sample.bytes;
+    }
+    return ByteConverter(bytes);
   }
 
   /// Average bytes per sample.
@@ -103,15 +107,17 @@ class BandwidthAccumulator {
 
   /// Calculates the average rate between consecutive samples.
   ///
-  /// Requires [trackTimestamps] to be enabled.
+  /// Only samples with a known time count: those added with [addAt], or with
+  /// [add] while [trackTimestamps] is enabled.
   DataRate? get averageRate {
-    if (_timestamps.length < 2) return null;
-
     double totalBytesPerSecond = 0;
     int intervals = 0;
 
     for (var i = 1; i < _samples.length; i++) {
-      final duration = _timestamps[i].difference(_timestamps[i - 1]);
+      final from = _timestamps[i - 1];
+      final to = _timestamps[i];
+      if (from == null || to == null) continue;
+      final duration = to.difference(from);
       if (duration.inMicroseconds > 0) {
         final bytesPerSecond =
             _samples[i].bytes / (duration.inMicroseconds / 1000000);
@@ -146,14 +152,7 @@ class BandwidthAccumulator {
   }
 
   /// Standard deviation of sample values.
-  double get standardDeviation {
-    if (_samples.length < 2) return 0;
-    final avg = average.bytes;
-    final sumSquaredDiff = _samples
-        .map((s) => (s.bytes - avg) * (s.bytes - avg))
-        .reduce((a, b) => a + b);
-    return _sqrt(sumSquaredDiff / (_samples.length - 1));
-  }
+  double get standardDeviation => math.sqrt(variance);
 
   /// Variance of sample values.
   double get variance {
@@ -176,15 +175,5 @@ class BandwidthAccumulator {
       'elapsedMs': elapsed.inMilliseconds,
       if (rate != null) 'bytesPerSecond': rate!.bytesPerSecond,
     };
-  }
-
-  // Simple square root implementation to avoid dart:math import
-  double _sqrt(double x) {
-    if (x <= 0) return 0;
-    double guess = x / 2;
-    for (var i = 0; i < 20; i++) {
-      guess = (guess + x / guess) / 2;
-    }
-    return guess;
   }
 }

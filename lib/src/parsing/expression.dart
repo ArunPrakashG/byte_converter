@@ -221,7 +221,10 @@ List<_Token> _tokenizeExpression(String input) {
       continue;
     }
     final start = index;
-    while (index < input.length && !_isOperatorOrParen(input[index])) {
+    while (index < input.length &&
+        (!_isOperatorOrParen(input[index]) ||
+            _isExponentSign(input, index) ||
+            _rateSuffixLength(input, index) > 0)) {
       index++;
     }
     final lexeme = input.substring(start, index);
@@ -229,6 +232,25 @@ List<_Token> _tokenizeExpression(String input) {
   }
   tokens.add(_Token(_TokenType.eof, '', input.length));
   return tokens;
+}
+
+/// True for the sign in "1e-3" and "2E+6".
+bool _isExponentSign(String s, int i) =>
+    i >= 2 &&
+    i + 1 < s.length &&
+    (s[i] == '-' || s[i] == '+') &&
+    s.codeUnitAt(i - 1) | 0x20 == 0x65 &&
+    (_isDigit(s.codeUnitAt(i - 2)) || s[i - 2] == '.') &&
+    _isDigit(s.codeUnitAt(i + 1));
+
+final _rateSuffix = RegExp(r'/\s*(?:s|secs?|seconds?)\b', caseSensitive: false);
+
+/// Length of a "/s" or "/ second" at [i], which belongs to the unit and is not
+/// a division. Zero when there is none.
+int _rateSuffixLength(String s, int i) {
+  if (s[i] != '/') return 0;
+  final match = _rateSuffix.matchAsPrefix(s, i);
+  return match == null ? 0 : match.end - i;
 }
 
 bool _isOperatorOrParen(String ch) {

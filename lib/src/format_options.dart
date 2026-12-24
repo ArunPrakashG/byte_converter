@@ -30,6 +30,8 @@ class ByteFormatOptions {
     this.siKSymbolCase = SiKSymbolCase.upperK,
     this.fixedWidth,
     this.includeSignInWidth = false,
+    this.symbols,
+    this.zeroValue,
     this.per = 's',
   });
 
@@ -76,12 +78,12 @@ class ByteFormatOptions {
   /// Force a specific unit symbol (e.g., "MB", "MiB", "Gb", "KiB"). When set, the formatter will not auto-scale.
   final String? forceUnit;
 
-  /// Locale identifier (e.g., `en_US`) used for number formatting when the optional
-  /// number formatter (see `registerHumanizeNumberFormatter`) is registered.
+  /// Locale identifier (e.g., `en_US`) whose separators are used for numbers.
+  /// A formatter set with `registerHumanizeNumberFormatter` takes precedence.
   final String? locale;
 
-  /// Whether thousands grouping separators should be applied (ignored when locale is unset
-  /// or no formatter is registered).
+  /// Whether thousands grouping separators should be applied (ignored when
+  /// locale is unset).
   final bool useGrouping;
 
   /// SI kilo symbol letter-case preference.
@@ -93,6 +95,12 @@ class ByteFormatOptions {
 
   /// When true, include the sign in width calculation.
   final bool includeSignInWidth;
+
+  /// Replacements for unit symbols, e.g. `{'KB': 'Ko', 'MB': 'Mo'}`.
+  final Map<String, String>? symbols;
+
+  /// Text returned for exactly zero, e.g. `'Empty'` or `'-'`.
+  final String? zeroValue;
 
   /// Time base denominator for data rate formatting.
   /// Supported values: 's' (seconds), 'ms' (milliseconds), 'min' (minutes), 'h' (hours).
@@ -131,6 +139,10 @@ class ByteFormatOptions {
       parts.add('fixedWidth=$fixedWidth');
     }
     if (includeSignInWidth) parts.add('includeSignInWidth=true');
+    if (symbols != null && symbols!.isNotEmpty) {
+      parts.add('symbols=${symbols!.length}');
+    }
+    if (zeroValue != null) parts.add('zeroValue="$zeroValue"');
     if (per != 's') parts.add('per=$per');
     if (parts.isEmpty) return 'ByteFormatOptions(default)';
     return 'ByteFormatOptions(${parts.join(', ')})';

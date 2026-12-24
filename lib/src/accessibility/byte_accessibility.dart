@@ -1,4 +1,7 @@
+import '../_parsing.dart' show scaleToUnit;
 import '../byte_converter_base.dart';
+import '../byte_enums.dart';
+import '../number_text.dart';
 
 /// Provides accessibility-friendly output formats for byte values.
 ///
@@ -13,13 +16,6 @@ class ByteAccessibility {
   const ByteAccessibility(this._bytes);
 
   final double _bytes;
-
-  // Unit thresholds for SI
-  static const _kb = 1000.0;
-  static const _mb = _kb * 1000;
-  static const _gb = _mb * 1000;
-  static const _tb = _gb * 1000;
-  static const _pb = _tb * 1000;
 
   // Number words (0-19)
   static const _ones = [
@@ -66,6 +62,8 @@ class ByteAccessibility {
     'million',
     'billion',
     'trillion',
+    'quadrillion',
+    'quintillion',
   ];
 
   /// Returns a screen reader-friendly representation of the size.
@@ -80,13 +78,9 @@ class ByteAccessibility {
   ///
   /// Set [locale] for localized output (future support).
   String screenReader({String? locale}) {
-    if (_bytes == 0) return 'zero bytes';
-
-    final (value, unit) = _bestUnit();
-    final valueInWords = _numberToWords(value);
-    final unitWord = _unitToWord(unit, value == 1);
-
-    return '$valueInWords $unitWord';
+    final (text, unit) = _best();
+    final word = _unitWords[unit]!;
+    return '${_numberToWords(text)} ${text == '1' ? word : '${word}s'}';
   }
 
   /// Returns an ARIA label suitable for HTML aria-label attributes.
@@ -114,45 +108,18 @@ class ByteAccessibility {
   /// Example:
   /// - "Size: 1.5 MB, one point five megabytes"
   String summary({String? locale}) {
-    final (value, unit) = _bestUnit();
-    final shortForm =
-        value == value.round() ? '${value.round()} $unit' : '$value $unit';
-    return 'Size: $shortForm, ${screenReader(locale: locale)}';
+    final (text, unit) = _best();
+    return 'Size: $text $unit, ${screenReader(locale: locale)}';
   }
 
-  // Convert number to words
-  String _numberToWords(double value) {
-    if (value == 0) return 'zero';
-
-    // Handle the integer part
-    final intPart = value.floor();
-    final fracPart = value - intPart;
-
-    String result = '';
-
-    if (intPart > 0) {
-      result = _intToWords(intPart);
-    } else {
-      result = 'zero';
-    }
-
-    // Handle decimal part
-    if (fracPart > 0.001) {
-      // Round to 2 decimal places and convert
-      final decimals = ((fracPart * 100).round() / 100).toString().substring(2);
-      if (decimals.isNotEmpty && decimals != '0') {
-        result += ' point';
-        for (final digit in decimals.split('')) {
-          if (digit == '0') {
-            result += ' zero';
-          } else {
-            result += ' ${_ones[int.parse(digit)]}';
-          }
-        }
-      }
-    }
-
-    return result.trim();
+  // "1.05" -> "one point zero five"
+  String _numberToWords(String text) {
+    final dot = text.indexOf('.');
+    final whole =
+        _intToWords(int.parse(dot == -1 ? text : text.substring(0, dot)));
+    if (dot == -1) return whole;
+    final digits = text.substring(dot + 1).split('');
+    return '$whole point ${digits.map((d) => _ones[int.parse(d)]).join(' ')}';
   }
 
   // Convert integer to words
@@ -216,31 +183,22 @@ class ByteAccessibility {
     return '${_ones[hundred]} hundred ${_chunkToWords(remainder)}';
   }
 
-  // Convert unit abbreviation to full word
-  String _unitToWord(String unit, bool singular) {
-    return switch (unit) {
-      'B' => singular ? 'byte' : 'bytes',
-      'KB' => singular ? 'kilobyte' : 'kilobytes',
-      'MB' => singular ? 'megabyte' : 'megabytes',
-      'GB' => singular ? 'gigabyte' : 'gigabytes',
-      'TB' => singular ? 'terabyte' : 'terabytes',
-      'PB' => singular ? 'petabyte' : 'petabytes',
-      _ => singular ? unit.toLowerCase() : '${unit.toLowerCase()}s',
-    };
-  }
+  static const _unitWords = {
+    'B': 'byte',
+    'KB': 'kilobyte',
+    'MB': 'megabyte',
+    'GB': 'gigabyte',
+    'TB': 'terabyte',
+    'PB': 'petabyte',
+    'EB': 'exabyte',
+    'ZB': 'zettabyte',
+    'YB': 'yottabyte',
+    'RB': 'ronnabyte',
+    'QB': 'quettabyte',
+  };
 
-  // Helper to determine best unit
-  (double value, String unit) _bestUnit() {
-    if (_bytes >= _pb) return (_roundValue(_bytes / _pb), 'PB');
-    if (_bytes >= _tb) return (_roundValue(_bytes / _tb), 'TB');
-    if (_bytes >= _gb) return (_roundValue(_bytes / _gb), 'GB');
-    if (_bytes >= _mb) return (_roundValue(_bytes / _mb), 'MB');
-    if (_bytes >= _kb) return (_roundValue(_bytes / _kb), 'KB');
-    return (_bytes, 'B');
-  }
-
-  // Round to 2 decimal places
-  double _roundValue(double value) {
-    return (value * 100).round() / 100;
+  (String text, String unit) _best() {
+    final s = scaleToUnit(_bytes, ByteStandard.si);
+    return (fixedText(s.rounded, 2), s.symbol);
   }
 }

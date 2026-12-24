@@ -2,7 +2,6 @@ import '_parsing.dart';
 import 'byte_enums.dart';
 import 'compound_format.dart';
 import 'format_options.dart';
-import 'localized_unit_names.dart' show localizedUnitName;
 import 'parse_result.dart';
 // ignore_for_file: prefer_constructors_over_static_methods
 
@@ -122,6 +121,8 @@ class DataRate implements Comparable<DataRate> {
     SiKSymbolCase siKSymbolCase = SiKSymbolCase.upperK,
     int? fixedWidth,
     bool includeSignInWidth = false,
+    Map<String, String>? symbols,
+    String? zeroValue,
     String per = 's', // 's','ms','min','h'
   }) {
     final perSeconds = switch (per) {
@@ -157,10 +158,13 @@ class DataRate implements Comparable<DataRate> {
         siKSymbolCase: siKSymbolCase,
         fixedWidth: fixedWidth,
         includeSignInWidth: includeSignInWidth,
+        symbols: symbols,
+        zeroValue: zeroValue,
       ),
     );
     // Use existing formatted text from humanize (includes sign/spacing/locale), then append '/s'
     final formatted = res.text;
+    if (zeroValue != null && _bitsPerSecond == 0) return formatted;
     return '$formatted${_perSuffix(perSeconds)}';
   }
 
@@ -186,6 +190,8 @@ class DataRate implements Comparable<DataRate> {
         siKSymbolCase: options.siKSymbolCase,
         fixedWidth: options.fixedWidth,
         includeSignInWidth: options.includeSignInWidth,
+        symbols: options.symbols,
+        zeroValue: options.zeroValue,
         per: options.per,
       );
 
@@ -212,6 +218,9 @@ class DataRate implements Comparable<DataRate> {
     ByteStandard standard = ByteStandard.si,
   }) {
     final r = parseRate(input: input, standard: standard);
+    if (r.bitsPerSecond < 0) {
+      throw FormatException('Rate cannot be negative: $input');
+    }
     return DataRate.bitsPerSecond(r.bitsPerSecond);
   }
 
@@ -282,48 +291,8 @@ class DataRate implements Comparable<DataRate> {
     final scale = 1.0 / perSeconds;
     final baseBytesPerUnit =
         (options.useBytes ? bytesPerSecond : bitsPerSecond / 8.0) / scale;
-    final res = humanize(
-      baseBytesPerUnit,
-      HumanizeOptions(
-        standard: options.standard,
-        useBits: !options.useBytes,
-        precision: options.precision,
-        showSpace: true,
-        nonBreakingSpace: options.nonBreakingSpace,
-        fullForm: false,
-        separator: options.separator,
-        spacer: '',
-        minimumFractionDigits: options.minimumFractionDigits,
-        maximumFractionDigits: options.maximumFractionDigits,
-        truncate: options.truncate,
-        signed: options.signed,
-        forceUnit: options.forceUnit,
-        locale: options.locale,
-        useGrouping: options.useGrouping,
-        siKSymbolCase: options.siKSymbolCase,
-      ),
-    );
-    final symbol = res.symbol;
-    final text = res.text;
-    final parts = text.split(RegExp(r'\u00A0|\s'));
-    final valuePart = parts.first;
-    final unitSymbol = () {
-      if (symbol == 'KB' && options.siKSymbolCase == SiKSymbolCase.lowerK) {
-        return 'kB';
-      }
-      return symbol;
-    }();
-    String fullWord() {
-      final bits = !options.useBytes;
-      final sym = bits ? unitSymbol.toLowerCase() : unitSymbol;
-      final loc = options.locale ?? 'en';
-      return localizedUnitName(sym, locale: loc) ?? unitSymbol;
-    }
-
-    final core = pattern
-        .replaceAll('U', fullWord())
-        .replaceAll('u', unitSymbol)
-        .replaceAll(RegExp(r'0[#0\.,]*'), valuePart);
+    final core = formatPattern(baseBytesPerUnit, pattern, options,
+        useBits: !options.useBytes, signToken: false);
     return '$core${_perSuffix(perSeconds)}';
   }
 

@@ -1,7 +1,10 @@
 import 'byte_enums.dart';
+import 'format_options.dart';
 import 'humanize_number_format.dart';
 import 'humanize_options.dart';
+import 'locale_separators.dart';
 import 'localized_unit_names.dart';
+import 'number_text.dart';
 
 export 'humanize_options.dart';
 
@@ -9,7 +12,7 @@ part 'parsing/big_size.dart';
 part 'parsing/common.dart';
 part 'parsing/duration.dart';
 part 'parsing/expression.dart';
-part 'parsing/humanize_forced.dart';
+part 'parsing/literal.dart';
 part 'parsing/rate.dart';
 part 'parsing/size.dart';
 part 'parsing/testing_helpers.dart';
@@ -18,14 +21,6 @@ part 'parsing/testing_helpers.dart';
 /// Resolver used by the expression parser to convert tokens into literal
 /// values (numbers, identifiers) during evaluation.
 typedef _LiteralResolver = _ExprValue Function(_Token token);
-
-class _UnitDef<TUnit> {
-  // relative to 1 byte
-  const _UnitDef(this.symbol, this.unit, this.multiplier);
-  final String symbol;
-  final TUnit unit;
-  final double multiplier;
-}
 
 /// Internal structure returned by literal parsers containing normalized bytes
 /// and metadata about the parsed unit and input.
@@ -83,410 +78,294 @@ String _unitSymbolFor(
   return sym;
 }
 
+List<_Unit> _unitsFor(ByteStandard standard, bool bits) => switch (standard) {
+      ByteStandard.si => bits ? _siBitUnits : _siByteUnits,
+      ByteStandard.iec => bits ? _iecBitUnits : _iecByteUnits,
+      ByteStandard.jedec => bits ? _jedecBitUnits : _jedecByteUnits,
+    };
+
+int _unitIndex(double bytes, List<_Unit> units) {
+  var i = 0;
+  final last = units.length - 1;
+  while (i < last && bytes >= units[i + 1].bytes) {
+    i++;
+  }
+  return i;
+}
+
+/// A byte count scaled to its natural unit.
+/// [value] is unrounded and [rounded] has
+/// the requested number of decimals.
+typedef ScaledSize = ({
+  double value,
+  double rounded,
+  String symbol,
+  int power,
+});
+
+/// Picks the unit [bytes] reads best in. A value that would round to the unit
+/// ratio at [digits] decimals moves up a unit, so nothing prints as "1000 KB".
+ScaledSize scaleToUnit(
+  double bytes,
+  ByteStandard standard, {
+  bool useBits = false,
+  int digits = 2,
+}) {
+  final units = _unitsFor(standard, useBits);
+  final d = clampDigits(digits);
+  final (unit, q, fitted) = _bestUnit(bytes, units, standard, d);
+  return (
+    value: bytes / unit.bytes,
+    rounded: q / kPow10[fitted],
+    symbol: unit.symbol,
+    power: unit.power,
+  );
+}
+
+/// The unit to use, the number scaled by `10^d`, and the `d` it was given.
+(_Unit, double, int) _bestUnit(
+  double bytes,
+  List<_Unit> units,
+  ByteStandard standard,
+  int digits, [
+  ScaledRounding mode = ScaledRounding.halfAway,
+]) {
+  var i = _unitIndex(bytes.abs(), units);
+  var d = fitDigits(bytes / units[i].bytes, digits);
+  var q = _roundIn(bytes, units[i], d, mode);
+  final ratio = standard == ByteStandard.si ? 1000.0 : 1024.0;
+  if (i < units.length - 1 && q.abs() >= ratio * kPow10[d]) {
+    i++;
+    d = fitDigits(bytes / units[i].bytes, digits);
+    q = _roundIn(bytes, units[i], d, mode);
+  }
+  return (units[i], q, d);
+}
+
+/// Largest unit that fits at least once in [quantity] (bytes, or bits with
+/// [useBits]) and how many whole times it fits.
+({int value, String symbol}) largestWholeUnit(
+  BigInt quantity,
+  ByteStandard standard, {
+  bool useBits = false,
+}) {
+  final units = _unitsFor(standard, useBits);
+  final ratio = BigInt.from(standard == ByteStandard.si ? 1000 : 1024);
+  for (var i = units.length - 1; i > 0; i--) {
+    final base = ratio.pow(i);
+    if (quantity >= base) {
+      return (value: (quantity ~/ base).toInt(), symbol: units[i].symbol);
+    }
+  }
+  return (value: quantity.toInt(), symbol: units[0].symbol);
+}
+
+/// Fills a pattern such as `0.0 u`. See `ByteConverter.formatWith` for the
+/// tokens. The sign token `S` is only read when [signToken] is true.
+String formatPattern(
+  double bytes,
+  String pattern,
+  ByteFormatOptions options, {
+  bool useBits = false,
+  bool signToken = true,
+}) {
+  final res = humanize(
+    bytes,
+    HumanizeOptions(
+      standard: options.standard,
+      useBits: useBits,
+      precision: options.precision,
+      separator: options.separator,
+      spacer: '',
+      minimumFractionDigits: options.minimumFractionDigits,
+      maximumFractionDigits: options.maximumFractionDigits,
+      truncate: options.truncate,
+      signed: options.signed,
+      forceUnit: options.forceUnit,
+      locale: options.locale,
+      useGrouping: options.useGrouping,
+      siKSymbolCase: options.siKSymbolCase,
+      fixedWidth: options.fixedWidth,
+      includeSignInWidth: options.includeSignInWidth,
+    ),
+  );
+  final symbol = res.symbol;
+  final value = res.text.substring(0, res.text.length - symbol.length);
+  final shown = symbol == 'KB' && options.siKSymbolCase == SiKSymbolCase.lowerK
+      ? 'kB'
+      : symbol;
+  return pattern.replaceAllMapped(_patternToken, (m) {
+    switch (m[0]!) {
+      case 'u':
+        return shown;
+      case 'U':
+        return localizedUnitName(useBits ? symbol.toLowerCase() : symbol,
+                locale: options.locale ?? 'en') ??
+            shown;
+      case 'S':
+        if (!signToken) return 'S';
+        if (!options.signed) return '';
+        return bytes > 0 ? '+' : (bytes < 0 ? '-' : ' ');
+      default:
+        return value;
+    }
+  });
+}
+
+final _patternToken = RegExp(r'0[#0.,]*|[UuS]');
+
+/// Parses "number unit" written for one locale. [decimal] is its decimal
+/// separator when known, and [resolveUnit] maps a local word to a symbol.
+ByteParsingResult<SizeUnit> parseLocalizedSize(
+  String input,
+  ByteStandard standard, {
+  required String? decimal,
+  required String? Function(String word) resolveUnit,
+}) {
+  final literal = _Literal(input, decimal: decimal);
+  if (!literal.scan()) throw FormatException('Invalid format: $input');
+  if (literal.hasUnit) {
+    final word = literal.unitText;
+    literal.replaceUnit(resolveUnit(word) ?? word);
+    if (_sizeUnitOf(literal, standard) == null) {
+      throw FormatException('Unknown unit: $word', input);
+    }
+  }
+  return _sizeResult(
+      literal, _sizeUnitOf(literal, standard)!, _toSizeUnit, false);
+}
+
+/// True when only standard, bits and precision differ from the defaults.
+bool _isPlain(HumanizeOptions o) =>
+    o.forceUnit == null &&
+    o.locale == null &&
+    o.minimumFractionDigits == null &&
+    o.maximumFractionDigits == null &&
+    !o.fullForm &&
+    o.policy == null &&
+    o.separator == null &&
+    o.spacer == null &&
+    o.showSpace &&
+    !o.nonBreakingSpace &&
+    !o.signed &&
+    o.symbols == null &&
+    o.zeroValue == null &&
+    o.fixedWidth == null &&
+    o.siKSymbolCase == SiKSymbolCase.upperK &&
+    o.roundingMode == FormattingRoundingMode.halfAwayFromZero;
+
 /// Formats a raw byte quantity according to [opt] producing a value, symbol,
 /// and final text. Supports SI/IEC/JEDEC, bits/bytes, locale/grouping, min/max
 /// fraction digits, rounding strategies, fixed-width padding, and optional
 /// forced units.
-HumanizeResult humanize(double bytes, HumanizeOptions opt) {
-  // Common fast paths with early returns. Each returns null when the value
-  // needs a unit the table lacks (or rounding forces promotion beyond it), in
-  // which case the general path below handles it.
-  if (_isFastSiDefault(opt) && bytes < 1e15) {
-    final r = _humanizeFastSi(bytes, opt.precision);
-    if (r != null) return r;
-  }
-
-  if (_isFastJedecDefault(opt)) {
-    final r = _humanizeFastJedec(bytes, opt.precision);
-    if (r != null) return r;
-  }
-
-  if (_isFastSiBitsDefault(opt) && bytes * 8.0 < 1e15) {
-    final r = _humanizeFastSiBits(bytes, opt.precision);
-    if (r != null) return r;
-  }
-
-  if (_isFastIecDefault(opt) && bytes < 1e15) {
-    final r = _humanizeFastIec(bytes, opt.precision);
-    if (r != null) return r;
-  }
-
-  if (_isFastForcedDefault(opt)) {
-    final u = opt.forceUnit!;
-
-    // Micro-specialized fast paths for very common forced units
-    if (!opt.useBits) {
-      switch (opt.standard) {
-        case ByteStandard.si:
-          switch (u) {
-            case 'KB':
-              {
-                final v = bytes / 1e3;
-                final s = _toFixedTrim(v, opt.precision);
-                return HumanizeResult(v, u, '$s $u');
-              }
-            case 'MB':
-              {
-                final v = bytes / 1e6;
-                final s = _toFixedTrim(v, opt.precision);
-                return HumanizeResult(v, u, '$s $u');
-              }
-            case 'GB':
-              {
-                final v = bytes / 1e9;
-                final s = _toFixedTrim(v, opt.precision);
-                return HumanizeResult(v, u, '$s $u');
-              }
-            case 'TB':
-              {
-                final v = bytes / 1e12;
-                final s = _toFixedTrim(v, opt.precision);
-                return HumanizeResult(v, u, '$s $u');
-              }
-          }
-          break;
-        case ByteStandard.jedec:
-          switch (u) {
-            case 'KB':
-              {
-                final v = bytes / 1024.0;
-                final s = _toFixedTrim(v, opt.precision);
-                return HumanizeResult(v, u, '$s $u');
-              }
-            case 'MB':
-              {
-                final v = bytes / 1048576.0;
-                final s = _toFixedTrim(v, opt.precision);
-                return HumanizeResult(v, u, '$s $u');
-              }
-            case 'GB':
-              {
-                final v = bytes / 1073741824.0;
-                final s = _toFixedTrim(v, opt.precision);
-                return HumanizeResult(v, u, '$s $u');
-              }
-            case 'TB':
-              {
-                final v = bytes / 1099511627776.0;
-                final s = _toFixedTrim(v, opt.precision);
-                return HumanizeResult(v, u, '$s $u');
-              }
-          }
-          break;
-        case ByteStandard.iec:
-          switch (u) {
-            case 'KiB':
-              {
-                final v = bytes / 1024.0;
-                final s = _toFixedTrim(v, opt.precision);
-                return HumanizeResult(v, u, '$s $u');
-              }
-            case 'MiB':
-              {
-                final v = bytes / 1048576.0;
-                final s = _toFixedTrim(v, opt.precision);
-                return HumanizeResult(v, u, '$s $u');
-              }
-            case 'GiB':
-              {
-                final v = bytes / 1073741824.0;
-                final s = _toFixedTrim(v, opt.precision);
-                return HumanizeResult(v, u, '$s $u');
-              }
-            case 'TiB':
-              {
-                final v = bytes / 1099511627776.0;
-                final s = _toFixedTrim(v, opt.precision);
-                return HumanizeResult(v, u, '$s $u');
-              }
-          }
-          break;
-      }
-    } else {
-      switch (u) {
-        case 'Kb':
-          {
-            final v = (bytes * 8.0) / 1e3;
-            final s = _toFixedTrim(v, opt.precision);
-            return HumanizeResult(v, u, '$s $u');
-          }
-        case 'Mb':
-          {
-            final v = (bytes * 8.0) / 1e6;
-            final s = _toFixedTrim(v, opt.precision);
-            return HumanizeResult(v, u, '$s $u');
-          }
-        case 'Gb':
-          {
-            final v = (bytes * 8.0) / 1e9;
-            final s = _toFixedTrim(v, opt.precision);
-            return HumanizeResult(v, u, '$s $u');
-          }
-        case 'Tb':
-          {
-            final v = (bytes * 8.0) / 1e12;
-            final s = _toFixedTrim(v, opt.precision);
-            return HumanizeResult(v, u, '$s $u');
-          }
-      }
-    }
-
-    final res =
-        _humanizeFastForced(bytes, u, opt.useBits, opt.standard, opt.precision);
-    if (res != null) return res;
-  }
-
-  // Resolve policy -> standard bias unless overridden by caller
-  final effectiveStandard = _selectEffectiveStandard(opt);
-
-  var value = bytes;
-  final symbol = opt.useBits ? 'b' : 'B';
-
-  final space = _computeSpace(opt);
-
-  if (opt.useBits) {
-    value = bytes * 8.0;
-  }
-
-  late final List<double> thresholds;
-  late final List<String> symbols;
-  switch (effectiveStandard) {
-    case ByteStandard.si:
-      thresholds = kSiThresholds;
-      symbols = kSiSymbols;
-      break;
-    case ByteStandard.iec:
-      thresholds = kIecThresholds;
-      symbols = kIecSymbols;
-      break;
-    case ByteStandard.jedec:
-      thresholds = kJedecThresholds;
-      symbols = kJedecSymbols;
-      break;
-  }
-
-  var base = 1.0;
-  var chosenSymbol = symbol;
-
-  // Forced unit selection (no auto-scale)
-  if (opt.forceUnit != null && opt.forceUnit!.isNotEmpty) {
-    final u = opt.forceUnit!;
-    chosenSymbol = u;
-
-    // Determine base from provided unit symbol for the selected standard
-    double? forcedBase;
-    final upper = u.toUpperCase();
-    final isBitUnit = u.endsWith('b') && !u.endsWith('B');
-    final normalized = isBitUnit ? upper.substring(0, upper.length - 1) : upper;
-
-    switch (effectiveStandard) {
-      case ByteStandard.si:
-        {
-          final idx = [
-            'QB',
-            'RB',
-            'YB',
-            'ZB',
-            'EB',
-            'PB',
-            'TB',
-            'GB',
-            'MB',
-            'KB'
-          ].indexOf(normalized);
-          if (idx != -1) forcedBase = kSiThresholds[idx];
-          // Support bit units like 'Mb','Gb' by mapping single-letter SI to base10
-          if (forcedBase == null && isBitUnit) {
-            const single = {
-              'Q': 1e30,
-              'R': 1e27,
-              'Y': 1e24,
-              'Z': 1e21,
-              'E': 1e18,
-              'P': 1e15,
-              'T': 1e12,
-              'G': 1e9,
-              'M': 1e6,
-              'K': 1e3,
-            };
-            if (single.containsKey(normalized)) {
-              forcedBase = single[normalized];
-            }
-          }
-          if (normalized == 'B') forcedBase = 1.0;
-        }
-        break;
-      case ByteStandard.jedec:
-        {
-          final idxJ = ['TB', 'GB', 'MB', 'KB'].indexOf(normalized);
-          if (idxJ != -1) forcedBase = kJedecThresholds[idxJ];
-          if (normalized == 'B') forcedBase = 1.0;
-        }
-        break;
-      case ByteStandard.iec:
-        {
-          final idxI = ['YiB', 'ZiB', 'EiB', 'PiB', 'TiB', 'GiB', 'MiB', 'KiB']
-              .indexOf(u);
-          if (idxI != -1) forcedBase = kIecThresholds[idxI];
-          if (u == 'B' || normalized == 'B') forcedBase = 1.0;
-        }
-        break;
-    }
-
-    base = forcedBase ?? 1.0;
-  } else {
-    // Auto-scale selection
-    final scaled = opt.useBits ? value : bytes;
-    for (var i = 0; i < thresholds.length; i++) {
-      final threshold = thresholds[i];
-      if (scaled >= threshold) {
-        base = threshold;
-        chosenSymbol = symbols[i];
-        // Promote when rounding would print the unit ratio ("1000 KB").
-        final truncating = opt.truncate &&
-            (opt.minimumFractionDigits != null ||
-                opt.maximumFractionDigits != null);
-        if (i > 0 && !truncating) {
-          final ratio = thresholds[i - 1] / threshold;
-          final digits = opt.maximumFractionDigits ??
-              opt.minimumFractionDigits ??
-              opt.precision;
-          if (_roundsToRatio(scaled / threshold, digits, ratio)) {
-            base = thresholds[i - 1];
-            chosenSymbol = symbols[i - 1];
-          }
-        }
-        break;
-      }
-    }
-    if (base == 1.0) {
-      chosenSymbol = opt.useBits ? 'b' : 'B';
-    }
-  }
-
-  // Compute value and unit symbol
-  final vRaw = (opt.useBits ? value : bytes) / base;
-  final v = _applyRoundingAndFractionDigits(vRaw, opt);
-
-  final unitSymbol =
-      _unitSymbolFor(chosenSymbol, opt.useBits, effectiveStandard, opt);
-
-  // Number formatting with separator/min/max fraction digits
-  String numStr = _formatHumanizedNumber(v, opt);
-
-  // Full-form unit names
-  String unitOut;
-  if (opt.fullForm) {
-    final full = _fullFormName(
-      unitSymbol,
-      opt.useBits,
-      locale: opt.locale,
-    );
-    final isOne = v.abs() == 1.0;
-    var singular = isOne
-        ? localizedUnitSingularName(unitSymbol,
-            locale: opt.locale, bits: opt.useBits)
-        : null;
-    // English has no registered singular forms: derive them ("1 byte").
-    final loc = (opt.locale ?? '').toLowerCase();
-    final isEnglish = loc.isEmpty ||
-        loc == 'en' ||
-        loc.startsWith('en-') ||
-        loc.startsWith('en_');
-    if (isOne &&
-        isEnglish &&
-        (singular == null || singular == full) &&
-        full.length > 1 &&
-        full.endsWith('s') &&
-        full != unitSymbol) {
-      singular = full.substring(0, full.length - 1);
-    }
-    final chosen = singular ?? full;
-    final overrides = opt.fullForms;
-    unitOut = overrides != null
-        ? (overrides[chosen] ?? overrides[full] ?? chosen)
-        : chosen;
-  } else {
-    unitOut = unitSymbol;
-  }
-
-  // Signed formatting
-  String signedPrefix = _signedPrefixFor(v, opt);
-
-  // Fixed-width padding: pad the numeric portion (left) with spaces.
-  // When includeSignInWidth is true, include the sign in the padding width.
-  if (opt.fixedWidth != null && opt.fixedWidth! > 0) {
-    final w = opt.fixedWidth!;
-    if (opt.includeSignInWidth && signedPrefix.isNotEmpty) {
-      final combined = '$signedPrefix$numStr';
-      if (combined.length < w) {
-        final padded = combined.padLeft(w);
-        // Split back to sign + number, preserving sign char
-        if (padded.isNotEmpty) {
-          signedPrefix = padded.substring(0, 1);
-          numStr = padded.substring(1);
-        } else {
-          numStr = padded; // degenerate
-        }
-      }
-    } else if (numStr.length < w) {
-      numStr = numStr.padLeft(w);
-    }
-  }
-
-  final text = '$signedPrefix$numStr$space$unitOut';
-  return HumanizeResult(v, chosenSymbol, text);
-}
-
-const _fastSiTh = <double>[1e12, 1e9, 1e6, 1e3, 1.0];
-const _fastSiSym = <String>['TB', 'GB', 'MB', 'KB', 'B'];
-const _fastSiBitSym = <String>['Tb', 'Gb', 'Mb', 'Kb', 'b'];
-const _fastBinTh = <double>[
-  1099511627776.0, // 1024^4
-  1073741824.0, // 1024^3
-  1048576.0, // 1024^2
-  1024.0,
-  1.0,
-];
-const _fastIecSym = <String>['TiB', 'GiB', 'MiB', 'KiB', 'B'];
-const _fastJedecSym = <String>['TB', 'GB', 'MB', 'KB', 'B'];
-
-/// Shared table-driven scaler for the fast paths.
 ///
-/// Picks the largest unit not exceeding [x], then promotes to the next larger
-/// unit when rounding to [precision] digits would otherwise print the
-/// unit-ratio itself (e.g. `1000 KB` instead of `1 MB`). Returns null when
-/// promotion is required but the table has no larger unit, so the caller can
-/// fall back to the general path.
-HumanizeResult? _fastScale(
-  double x,
-  int precision,
-  List<double> th,
-  List<String> sym,
-  double ratio,
-) {
-  var i = 0;
-  while (i < th.length - 1 && x < th[i]) {
-    i++;
+/// Throws an [ArgumentError] when `forceUnit` is not a known unit.
+HumanizeResult humanize(double bytes, HumanizeOptions opt) {
+  if (_isPlain(opt)) {
+    return _humanizePlain(bytes, opt.standard, opt.useBits, opt.precision);
   }
-  var v = x / th[i];
-  if (i < th.length - 1 && _roundsToRatio(v, precision, ratio)) {
-    if (i == 0) return null;
-    i--;
-    v = x / th[i];
+  if (bytes == 0 && opt.zeroValue != null) {
+    return HumanizeResult(0, opt.useBits ? 'b' : 'B', opt.zeroValue!);
   }
-  final s = _toFixedTrim(v, precision);
-  return HumanizeResult(v, sym[i], '$s ${sym[i]}');
+
+  final standard = _selectEffectiveStandard(opt);
+  final minGiven = opt.minimumFractionDigits;
+  final maxGiven = opt.maximumFractionDigits;
+  final minDigits = clampDigits(minGiven ?? 0);
+  var digits = clampDigits(maxGiven ?? minGiven ?? opt.precision);
+  if (digits < minDigits) digits = minDigits;
+  final mode = opt.truncate && (minGiven != null || maxGiven != null)
+      ? ScaledRounding.truncate
+      : opt.roundingMode == FormattingRoundingMode.halfToEven
+          ? ScaledRounding.halfEven
+          : ScaledRounding.halfAway;
+
+  final forced = opt.forceUnit;
+  final _Unit unit;
+  final double q;
+  if (forced != null && forced.isNotEmpty) {
+    unit = _forcedUnit(forced, standard, opt.useBits);
+    digits = fitDigits(bytes / unit.bytes, digits);
+    q = _roundIn(bytes, unit, digits, mode);
+  } else {
+    (unit, q, digits) = _bestUnit(
+        bytes, _unitsFor(standard, opt.useBits), standard, digits, mode);
+  }
+
+  final v = q / kPow10[digits];
+  final symbol = _unitSymbolFor(unit.symbol, unit.isBits, standard, opt);
+
+  // With an explicit sign the number itself is written without one.
+  var sign = _signedPrefixFor(v, opt);
+  final shown = opt.signed ? v.abs() : v;
+  var number = _formatHumanizedNumber(
+    shown,
+    opt.signed ? q.abs() : q,
+    digits,
+    minDigits,
+    opt,
+  );
+
+  final width = opt.fixedWidth ?? 0;
+  if (opt.includeSignInWidth && sign.isNotEmpty) {
+    final padded = '$sign$number'.padLeft(width);
+    sign = '';
+    number = padded;
+  } else {
+    number = number.padLeft(width);
+  }
+
+  final name = opt.fullForm
+      ? _fullUnitName(symbol, unit.isBits, v, opt)
+      : opt.symbols?[symbol] ?? opt.symbols?[unit.symbol] ?? symbol;
+  return HumanizeResult(
+      v, unit.symbol, '$sign$number${_computeSpace(opt)}$name');
 }
 
-HumanizeResult? _humanizeFastSi(double bytes, int precision) =>
-    _fastScale(bytes, precision, _fastSiTh, _fastSiSym, 1000.0);
+double _roundIn(double bytes, _Unit unit, int digits, ScaledRounding mode) =>
+    unit.isBits
+        ? roundScaled(bytes * 8, unit.bytes * 8, digits, mode)
+        : roundScaled(bytes, unit.bytes, digits, mode);
 
-HumanizeResult? _humanizeFastJedec(double bytes, int precision) =>
-    _fastScale(bytes, precision, _fastBinTh, _fastJedecSym, 1024.0);
+HumanizeResult _humanizePlain(
+  double bytes,
+  ByteStandard standard,
+  bool useBits,
+  int precision,
+) {
+  final (unit, q, digits) = _bestUnit(
+      bytes, _unitsFor(standard, useBits), standard, clampDigits(precision));
+  return HumanizeResult(bytes / unit.bytes, unit.symbol,
+      '${scaledText(q, digits)} ${unit.symbol}');
+}
 
-HumanizeResult? _humanizeFastSiBits(double bytes, int precision) =>
-    _fastScale(bytes * 8.0, precision, _fastSiTh, _fastSiBitSym, 1000.0);
+_Unit _forcedUnit(String name, ByteStandard standard, bool useBits) {
+  final unit = _resolveUnit(name, 0, name.length, standard);
+  if (unit == null) {
+    throw ArgumentError.value(name, 'forceUnit', 'Unknown unit');
+  }
+  if (!useBits || unit.isBits) return unit;
+  // "MB" together with useBits means megabits.
+  return (unit.binary ? _iecBitUnits : _siBitUnits)[unit.power];
+}
 
-HumanizeResult? _humanizeFastIec(double bytes, int precision) =>
-    _fastScale(bytes, precision, _fastBinTh, _fastIecSym, 1024.0);
+String _fullUnitName(String symbol, bool bits, double v, HumanizeOptions opt) {
+  final full = _fullFormName(symbol, bits, locale: opt.locale);
+  var name = full;
+  if (v.abs() == 1.0) {
+    final singular =
+        localizedUnitSingularName(symbol, locale: opt.locale, bits: bits);
+    if (singular != null) name = singular;
+    // English has no registered singular forms: derive them ("1 byte").
+    final locale = (opt.locale ?? '').toLowerCase();
+    final english = locale.isEmpty ||
+        locale == 'en' ||
+        locale.startsWith('en-') ||
+        locale.startsWith('en_');
+    if (english && name == full && full != symbol && full.endsWith('s')) {
+      name = full.substring(0, full.length - 1);
+    }
+  }
+  final overrides = opt.fullForms;
+  return overrides?[name] ?? overrides?[full] ?? name;
+}

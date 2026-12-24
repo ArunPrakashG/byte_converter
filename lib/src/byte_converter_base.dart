@@ -1,7 +1,6 @@
-import 'dart:math' as math;
-
 import '_parsing.dart';
 import 'byte_enums.dart';
+import 'number_text.dart';
 import 'parse_result.dart';
 // ignore_for_file: prefer_constructors_over_static_methods
 
@@ -24,14 +23,15 @@ class ByteConverter implements Comparable<ByteConverter> {
     if (_bytes < 0) throw ArgumentError('Bytes cannot be negative');
   }
 
-  // Beyond this many bytes, `bytes * 8` no longer fits exactly in an int
-  // (or a double mantissa), so ordering/equality fall back to [_bytes].
-  static const _exactBitsLimit = 1e15;
-
-  static int _bitsFor(double bytes) =>
-      bytes.isNaN || bytes.isInfinite || bytes < 0 ? 0 : (bytes * 8.0).ceil();
-
-  bool get _bitsExact => _bytes < _exactBitsLimit;
+  // Rounded up, except for the noise of floating point math: 1.1 KB is
+  // 1100.0000000000002 bytes and still 8800 bits.
+  static int _bitsFor(double bytes) {
+    if (bytes.isNaN || bytes.isInfinite || bytes < 0) return 0;
+    final bits = bytes * 8.0;
+    if (bits.isInfinite) return double.maxFinite.toInt();
+    final near = bits.roundToDouble();
+    return (bits - near).abs() <= near * 1e-15 ? near.toInt() : bits.ceil();
+  }
 
   /// Creates a converter from [bits].
   ///
@@ -148,7 +148,7 @@ class ByteConverter implements Comparable<ByteConverter> {
   double get bytes => _bytes;
 
   /// Returns [bytes] rounded to [precision] fraction digits (no unit).
-  num asBytes({int precision = 2}) => _withPrecision(_bytes, precision);
+  num asBytes({int precision = 2}) => roundTo(_bytes, precision);
 
   /// Exact bit representation of this value.
   int get bits => _bits;
@@ -156,18 +156,12 @@ class ByteConverter implements Comparable<ByteConverter> {
   // Math operations
   /// Adds [other] to this value.
   ByteConverter operator +(ByteConverter other) {
-    return ByteConverter._(
-      _bytes + other._bytes,
-      _bits + other._bits,
-    );
+    return ByteConverter(_bytes + other._bytes);
   }
 
   /// Subtracts [other] from this value.
   ByteConverter operator -(ByteConverter other) {
-    return ByteConverter._(
-      _bytes - other._bytes,
-      _bits - other._bits,
-    );
+    return ByteConverter(_bytes - other._bytes);
   }
 
   /// Multiplies by [factor].
@@ -189,37 +183,20 @@ class ByteConverter implements Comparable<ByteConverter> {
   /// True if this value is greater than or equal to [other].
   bool operator >=(ByteConverter other) => compareTo(other) >= 0;
 
-  // Rounding methods
   @override
-  int compareTo(ByteConverter other) => _bitsExact && other._bitsExact
-      ? _bits.compareTo(other._bits)
-      : _bytes.compareTo(other._bytes);
+  int compareTo(ByteConverter other) => _bytes.compareTo(other._bytes);
 
   // Cached string output (auto-scaled SI, up to quettabytes).
   String _calculateString() =>
       humanize(_bytes, const HumanizeOptions(precision: 2)).text;
-
-  num _withPrecision(double value, int precision) {
-    if (precision < 0) return value;
-    // Handle whole numbers without decimal places
-    if (value % 1 == 0) return value.toInt();
-    final factor = math.pow(10, precision);
-    return (value * factor).round() / factor;
-  }
 
   /// Parses a string like "1.5 GB", "2GiB", "100 KB", "10 Mbit" into a ByteConverter.
   static ByteConverter parse(
     String input, {
     ByteStandard standard = ByteStandard.si,
     bool strictBits = false,
-  }) {
-    final r = parseSize<SizeUnit>(
-      input: input,
-      standard: standard,
-      strictBits: strictBits,
-    );
-    return ByteConverter(r.valueInBytes);
-  }
+  }) =>
+      ByteConverter(parseSizeBytes(input, standard, strictBits));
 
   /// Safe parsing variant that never throws and returns diagnostics on failure.
   static ParseResult<ByteConverter> tryParse(
@@ -272,11 +249,12 @@ class ByteConverter implements Comparable<ByteConverter> {
   @override
   // ignore: avoid_equals_and_hash_code_on_mutable_classes
   bool operator ==(Object other) =>
-      identical(this, other) || other is ByteConverter && compareTo(other) == 0;
+      identical(this, other) ||
+      other is ByteConverter && _bytes == other._bytes;
 
   @override
   // ignore: avoid_equals_and_hash_code_on_mutable_classes
-  int get hashCode => _bitsExact ? _bits.hashCode : _bytes.hashCode;
+  int get hashCode => _bytes.hashCode;
 
   // JSON serialization
   /// Serializes this value to a JSON map containing the byte count.

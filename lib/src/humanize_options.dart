@@ -104,7 +104,7 @@ class HumanizeOptions {
   /// ```
   final Map<String, String>? symbols;
 
-  /// Decimal separator override. When null, '.' is used.
+  /// Decimal separator override. When null, the one of [locale] is used, or '.'.
   final String? separator;
 
   /// Spacer string between number and unit (overrides [showSpace]).
@@ -126,7 +126,8 @@ class HumanizeOptions {
   /// Force a specific unit symbol; disables auto-scaling when set.
   final String? forceUnit;
 
-  /// Locale used for number formatting when a number formatter is registered.
+  /// Locale whose decimal and grouping separators are used. A registered number
+  /// formatter takes precedence; an unknown locale is written like no locale.
   final String? locale;
 
   /// Whether thousands separators are used when formatting numbers.

@@ -1,12 +1,11 @@
-import 'dart:math' as math;
-
-import '../_parsing.dart' show humanize;
+import '../_parsing.dart' show formatPattern, humanize, scaleToUnit;
 import '../byte_converter_base.dart';
 import '../byte_enums.dart';
 import '../compound_format.dart';
 import '../format_options.dart';
 import '../humanize_options.dart';
-import '../localized_unit_names.dart' show localizedUnitName;
+import '../locale_separators.dart';
+import '../number_text.dart';
 
 /// Provides alternative display formats for byte values.
 ///
@@ -20,16 +19,13 @@ import '../localized_unit_names.dart' show localizedUnitName;
 /// ```
 class ByteDisplayOptions {
   /// Creates display options for the given byte value.
-  const ByteDisplayOptions(this._bytes);
+  ///
+  /// Pass [exactBytes] when the count does not fit in a double exactly.
+  const ByteDisplayOptions(this._bytes, {BigInt? exactBytes})
+      : _exact = exactBytes;
 
   final double _bytes;
-
-  // Unit thresholds for SI
-  static const _kb = 1000.0;
-  static const _mb = _kb * 1000;
-  static const _gb = _mb * 1000;
-  static const _tb = _gb * 1000;
-  static const _pb = _tb * 1000;
+  final BigInt? _exact;
 
   // Unicode superscript digits
   static const _superscripts = {
@@ -79,7 +75,7 @@ class ByteDisplayOptions {
   String fuzzy({String? locale}) {
     if (_bytes == 0) return '0 B';
 
-    final (value, unit) = _bestUnit();
+    final (value, unit) = _bestUnit(0);
     final rounded = value.round();
     final diff = value - rounded;
     final absDiff = diff.abs();
@@ -127,26 +123,13 @@ class ByteDisplayOptions {
   /// Set [precision] to control decimal places (default: 2).
   String scientific({bool ascii = false, int precision = 2}) {
     if (_bytes == 0) return ascii ? '0e0 B' : '0 × 10⁰ B';
-    if (_bytes < 1) {
-      // Handle sub-byte values
-      final exp = (math.log(_bytes) / math.ln10).floor();
-      final mantissa = _bytes / math.pow(10, exp);
-      final mantissaStr = mantissa.toStringAsFixed(precision);
-      if (ascii) {
-        return '${mantissaStr}e$exp B';
-      }
-      return '$mantissaStr × 10${_toSuperscript(exp.toString())} B';
-    }
-
-    final exp = (math.log(_bytes) / math.ln10).floor();
-    final mantissa = _bytes / math.pow(10, exp);
-    final mantissaStr = mantissa.toStringAsFixed(precision);
-
-    if (ascii) {
-      return '${mantissaStr}e$exp B';
-    }
-
-    return '$mantissaStr × 10${_toSuperscript(exp.toString())} B';
+    final text = _bytes.toStringAsExponential(clampDigits(precision));
+    final e = text.indexOf('e');
+    final mantissa = text.substring(0, e);
+    final exponent = int.parse(text.substring(e + 1));
+    return ascii
+        ? '${mantissa}e$exponent B'
+        : '$mantissa × 10${_toSuperscript('$exponent')} B';
   }
 
   /// Returns the size with fractional Unicode characters.
@@ -197,33 +180,10 @@ class ByteDisplayOptions {
   String gnu({int precision = 1}) {
     if (_bytes == 0) return '0';
 
-    if (_bytes < _kb) {
-      return _bytes.round().toString();
-    }
-
-    final (value, unit) = _bestUnit();
-    final gnuSuffix = switch (unit) {
-      'KB' => 'K',
-      'MB' => 'M',
-      'GB' => 'G',
-      'TB' => 'T',
-      'PB' => 'P',
-      _ => '',
-    };
-
-    // Format value, removing trailing zeros
-    String valueStr;
-    if (value == value.roundToDouble() && value == value.round()) {
-      valueStr = value.round().toString();
-    } else {
-      valueStr = value.toStringAsFixed(precision);
-      // Remove trailing zeros after decimal
-      if (valueStr.contains('.')) {
-        valueStr = valueStr.replaceAll(RegExp(r'\.?0+$'), '');
-      }
-    }
-
-    return '$valueStr$gnuSuffix';
+    final digits = clampDigits(precision);
+    final s = scaleToUnit(_bytes, ByteStandard.si, digits: digits);
+    if (s.power == 0) return _bytes.round().toString();
+    return '${fixedText(s.rounded, digits)}${s.symbol[0]}';
   }
 
   /// Returns the size with full word unit names.
@@ -238,17 +198,9 @@ class ByteDisplayOptions {
     if (_bytes == 0) return lowercase ? '0 bytes' : '0 Bytes';
 
     final (value, unit) = _bestUnit();
-    final fullUnit = switch (unit) {
-      'B' => value == 1 ? 'Byte' : 'Bytes',
-      'KB' => value == 1 ? 'Kilobyte' : 'Kilobytes',
-      'MB' => value == 1 ? 'Megabyte' : 'Megabytes',
-      'GB' => value == 1 ? 'Gigabyte' : 'Gigabytes',
-      'TB' => value == 1 ? 'Terabyte' : 'Terabytes',
-      'PB' => value == 1 ? 'Petabyte' : 'Petabytes',
-      _ => unit,
-    };
-
-    final result = '${_formatValue(value)} $fullUnit';
+    final text = _formatValue(value);
+    final name = '${_unitWords[unit]!}byte${text == '1' ? '' : 's'}';
+    final result = '$text ${name[0].toUpperCase()}${name.substring(1)}';
     return lowercase ? result.toLowerCase() : result;
   }
 
@@ -258,38 +210,37 @@ class ByteDisplayOptions {
   /// - "1,536,000 bytes"
   /// - "1.536.000 bytes" (German locale)
   ///
-  /// Set [locale] for locale-aware separators (future support).
+  /// Set [locale] for locale-aware separators (for example `de` or `en-IN`).
   String withCommas({String? locale}) {
-    final bytesInt = _bytes.round();
-    final formatted = _addThousandsSeparator(bytesInt, locale: locale);
-    final unit = bytesInt == 1 ? 'byte' : 'bytes';
-    return '$formatted $unit';
+    final digits = _exact?.toString() ?? fixedText(_bytes.roundToDouble(), 0);
+    final sep = (locale == null ? null : separatorsFor(locale)) ??
+        const LocaleSeparators('.', ',');
+    final unit = digits == '1' ? 'byte' : 'bytes';
+    return '${applySeparators(digits, sep)} $unit';
   }
 
-  // Helper to determine best unit
-  (double value, String unit) _bestUnit() {
-    if (_bytes >= _pb) return (_bytes / _pb, 'PB');
-    if (_bytes >= _tb) return (_bytes / _tb, 'TB');
-    if (_bytes >= _gb) return (_bytes / _gb, 'GB');
-    if (_bytes >= _mb) return (_bytes / _mb, 'MB');
-    if (_bytes >= _kb) return (_bytes / _kb, 'KB');
-    return (_bytes, 'B');
+  static const _unitWords = {
+    'B': '',
+    'KB': 'kilo',
+    'MB': 'mega',
+    'GB': 'giga',
+    'TB': 'tera',
+    'PB': 'peta',
+    'EB': 'exa',
+    'ZB': 'zetta',
+    'YB': 'yotta',
+    'RB': 'ronna',
+    'QB': 'quetta',
+  };
+
+  // Values of 10 and above show one decimal, so units are picked with one.
+  (double value, String unit) _bestUnit([int digits = 1]) {
+    final s = scaleToUnit(_bytes, ByteStandard.si, digits: digits);
+    return (s.value, s.symbol);
   }
 
   // Format value with smart precision
-  String _formatValue(double value) {
-    if (value == value.roundToDouble() && value == value.round()) {
-      return value.round().toString();
-    }
-    // Use 1 decimal for values >= 10, 2 for smaller
-    final precision = value >= 10 ? 1 : 2;
-    var str = value.toStringAsFixed(precision);
-    // Remove trailing zeros
-    if (str.contains('.')) {
-      str = str.replaceAll(RegExp(r'\.?0+$'), '');
-    }
-    return str;
-  }
+  String _formatValue(double value) => fixedText(value, value >= 10 ? 1 : 2);
 
   // Convert number string to superscript
   String _toSuperscript(String num) {
@@ -302,24 +253,6 @@ class ByteDisplayOptions {
       }
     }
     return buffer.toString();
-  }
-
-  // Add thousands separator
-  String _addThousandsSeparator(int number, {String? locale}) {
-    final sep = locale == 'de' ? '.' : ',';
-    final str = number.toString();
-    final result = StringBuffer();
-    var count = 0;
-
-    for (var i = str.length - 1; i >= 0; i--) {
-      if (count > 0 && count % 3 == 0) {
-        result.write(sep);
-      }
-      result.write(str[i]);
-      count++;
-    }
-
-    return result.toString().split('').reversed.join();
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -356,6 +289,8 @@ class ByteDisplayOptions {
     SiKSymbolCase siKSymbolCase = SiKSymbolCase.upperK,
     int? fixedWidth,
     bool includeSignInWidth = false,
+    Map<String, String>? symbols,
+    String? zeroValue,
   }) {
     final res = humanize(
       _bytes,
@@ -379,6 +314,8 @@ class ByteDisplayOptions {
         siKSymbolCase: siKSymbolCase,
         fixedWidth: fixedWidth,
         includeSignInWidth: includeSignInWidth,
+        symbols: symbols,
+        zeroValue: zeroValue,
       ),
     );
     return res.text;
@@ -411,6 +348,8 @@ class ByteDisplayOptions {
         siKSymbolCase: options.siKSymbolCase,
         fixedWidth: options.fixedWidth,
         includeSignInWidth: options.includeSignInWidth,
+        symbols: options.symbols,
+        zeroValue: options.zeroValue,
       );
 
   /// Compound mixed-unit formatting, e.g., "1 GB 234 MB 12 KB".
@@ -436,33 +375,10 @@ class ByteDisplayOptions {
   /// print(size.display.inUnit(SizeUnit.GB, precision: 3)); // "0.002 GB"
   /// ```
   String inUnit(SizeUnit unit, {int precision = 2}) {
-    final value = _convertToUnit(unit);
-    return '${_withPrecision(value, precision)} ${_unitSymbol(unit)}';
-  }
-
-  double _convertToUnit(SizeUnit unit) => switch (unit) {
-        SizeUnit.PB => _bytes / _pb,
-        SizeUnit.TB => _bytes / _tb,
-        SizeUnit.GB => _bytes / _gb,
-        SizeUnit.MB => _bytes / _mb,
-        SizeUnit.KB => _bytes / _kb,
-        SizeUnit.B => _bytes,
-      };
-
-  String _unitSymbol(SizeUnit unit) => switch (unit) {
-        SizeUnit.PB => 'PB',
-        SizeUnit.TB => 'TB',
-        SizeUnit.GB => 'GB',
-        SizeUnit.MB => 'MB',
-        SizeUnit.KB => 'KB',
-        SizeUnit.B => 'B',
-      };
-
-  num _withPrecision(double value, int precision) {
-    if (precision < 0) return value;
-    if (value % 1 == 0) return value.toInt();
-    final factor = math.pow(10, precision);
-    return (value * factor).round() / factor;
+    final base = kPow10[3 * (SizeUnit.B.index - unit.index)];
+    if (precision < 0) return '${_bytes / base} ${unit.name}';
+    final d = fitDigits(_bytes / base, clampDigits(precision));
+    return '${scaledText(roundScaled(_bytes, base, d), d)} ${unit.name}';
   }
 
   /// Pattern-based formatting with custom templates.
@@ -478,80 +394,7 @@ class ByteDisplayOptions {
   /// print(size.display.pattern('0.0 u'));   // "1.5 MB"
   /// print(size.display.pattern('0.00 U')); // "1.50 Megabytes"
   /// ```
-  String pattern(String formatPattern,
-      {ByteFormatOptions options = const ByteFormatOptions()}) {
-    // Force a single space spacer to reliably split value and unit
-    final res = humanize(
-      _bytes,
-      HumanizeOptions(
-        standard: options.standard,
-        useBits: false,
-        precision: options.precision,
-        showSpace: true,
-        nonBreakingSpace: false,
-        fullForm: false,
-        separator: options.separator,
-        spacer: ' ',
-        minimumFractionDigits: options.minimumFractionDigits,
-        maximumFractionDigits: options.maximumFractionDigits,
-        truncate: options.truncate,
-        signed: options.signed,
-        forceUnit: options.forceUnit,
-        locale: options.locale,
-        useGrouping: options.useGrouping,
-        siKSymbolCase: options.siKSymbolCase,
-        fixedWidth: options.fixedWidth,
-        includeSignInWidth: options.includeSignInWidth,
-      ),
-    );
-    final symbol = res.symbol;
-    // Derive numeric part robustly by reformatting with no spacer and forced unit
-    final compact = humanize(
-      _bytes,
-      HumanizeOptions(
-        standard: options.standard,
-        useBits: false,
-        precision: options.precision,
-        showSpace: true,
-        nonBreakingSpace: false,
-        fullForm: false,
-        separator: options.separator,
-        spacer: '',
-        minimumFractionDigits: options.minimumFractionDigits,
-        maximumFractionDigits: options.maximumFractionDigits,
-        truncate: options.truncate,
-        signed: options.signed,
-        forceUnit: symbol,
-        locale: options.locale,
-        useGrouping: options.useGrouping,
-        siKSymbolCase: options.siKSymbolCase,
-        fixedWidth: options.fixedWidth,
-        includeSignInWidth: options.includeSignInWidth,
-      ),
-    ).text;
-    final valuePart = compact.substring(0, compact.length - symbol.length);
-    final unitSymbol = () {
-      // Recompute to respect siKSymbolCase on KB
-      if (symbol == 'KB' && options.siKSymbolCase == SiKSymbolCase.lowerK) {
-        return 'kB';
-      }
-      return symbol;
-    }();
-    String fullWord() {
-      final sym = unitSymbol;
-      final loc = options.locale ?? 'en';
-      return localizedUnitName(sym, locale: loc) ?? unitSymbol;
-    }
-
-    // Replace numeric token greedily to handle patterns like 0.0 or 0##
-    final numericRe = RegExp(r'0[#0\.,]*');
-    var out =
-        formatPattern.replaceAll('U', fullWord()).replaceAll('u', unitSymbol);
-    // 'S' -> sign: '+', '-', or ' ' (when options.signed is true); else empty
-    final signChar =
-        options.signed ? (_bytes > 0 ? '+' : (_bytes < 0 ? '-' : ' ')) : '';
-    out = out.replaceAll('S', signChar);
-    out = out.replaceAll(numericRe, valuePart);
-    return out;
-  }
+  String pattern(String pattern,
+          {ByteFormatOptions options = const ByteFormatOptions()}) =>
+      formatPattern(_bytes, pattern, options);
 }

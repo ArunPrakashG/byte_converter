@@ -172,7 +172,8 @@ class BigByteStats {
     return total.toDouble() / count;
   }
 
-  /// Percentile (0..100) over BigInt magnitudes using weighted approach.
+  /// Percentile (0..100) using linear interpolation over sorted byte values,
+  /// the same way as [ByteStats.percentile].
   static double percentile(Iterable<Object?> values, double percentile) {
     if (percentile < 0 || percentile > 100) {
       throw ArgumentError('Percentile must be between 0 and 100 inclusive');
@@ -184,21 +185,11 @@ class BigByteStats {
     if (sorted.length == 1) {
       return sorted.first.toDouble();
     }
-    // Weighted percentile by byte magnitude: pick the smallest value where
-    // cumulative sum >= percentile% of total.
-    final total = sorted.fold<BigInt>(BigInt.zero, (a, b) => a + b);
-    if (total == BigInt.zero) return 0.0;
-    if (percentile <= 0) return sorted.first.toDouble();
-    if (percentile >= 100) return sorted.last.toDouble();
-    final target = total.toDouble() * (percentile / 100.0);
-    var cumulative = 0.0;
-    for (final v in sorted) {
-      cumulative += v.toDouble();
-      if (cumulative >= target) {
-        return v.toDouble();
-      }
-    }
-    return sorted.last.toDouble();
+    final rank = (percentile / 100) * (sorted.length - 1);
+    final lower = sorted[rank.floor()];
+    final upper = sorted[rank.ceil()];
+    return lower.toDouble() +
+        (upper - lower).toDouble() * (rank - rank.floor());
   }
 
   /// Builds a histogram for BigInt magnitudes with [buckets] as upper bounds.
@@ -376,7 +367,7 @@ class _P2Estimator {
     final m4 = sorted.last;
     final q = <double>[m0, m1, m2, m3, m4];
     final n = <int>[0, 1, 2, 3, 4];
-    final np = <double>[0.0, p * 2, p * 4, p * 6, p * 8];
+    final np = <double>[0.0, p * 2, p * 4, 2 + p * 2, 4.0];
     return _P2Estimator(p, n, np, q);
   }
 

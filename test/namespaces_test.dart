@@ -239,18 +239,15 @@ void main() {
 
     group('exponent', () {
       test('returns correct SI exponent for KB', () {
-        // log₁₀(1000) ≈ 2.999... due to floating point, floors to 2
-        expect(ByteConverter.fromKiloBytes(1).output.exponent, 2);
+        expect(ByteConverter.fromKiloBytes(1).output.exponent, 3);
       });
 
       test('returns correct SI exponent for MB', () {
-        // log₁₀(1000000) ≈ 5.999... due to floating point, floors to 5
-        expect(ByteConverter.fromMegaBytes(1).output.exponent, 5);
+        expect(ByteConverter.fromMegaBytes(1).output.exponent, 6);
       });
 
       test('returns correct SI exponent for GB', () {
-        // log₁₀(1000000000) ≈ 8.999... due to floating point, floors to 8
-        expect(ByteConverter.fromGigaBytes(1).output.exponent, 8);
+        expect(ByteConverter.fromGigaBytes(1).output.exponent, 9);
       });
 
       test('returns 0 for bytes', () {
