@@ -1,3 +1,4 @@
+import 'byte_enums.dart';
 import 'number_text.dart';
 
 const _siBytes = [
@@ -26,6 +27,56 @@ String _fast(double x, double ratio, List<String> symbols, int precision) {
     i++;
   }
   return '${scaledText(q, d)} ${symbols[i]}';
+}
+
+const _jedecBytes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
+
+const _pow10 = [1, 10, 100, 1000];
+
+/// Whole bytes in the unit that reads best, with integer arithmetic only.
+/// Returns null when the numbers get too large for that, or for more than
+/// three decimals.
+String? formatWholeBytes(int bytes, ByteStandard standard, int precision) {
+  if (precision < 0 || precision > 3) return null;
+  final n = bytes < 0 ? -bytes : bytes;
+  final si = standard == ByteStandard.si;
+  final ratio = si ? 1000 : 1024;
+  if (n < 0) return null; // the lowest int has no positive twin
+  if (n < ratio) return '$bytes B';
+  var base = ratio;
+  var i = 1;
+  while (n ~/ ratio >= base) {
+    base *= ratio;
+    i++;
+  }
+  final scale = _pow10[precision];
+  if (i > 4) return null;
+  var whole = n ~/ base;
+  var frac = ((n - whole * base) * scale + base ~/ 2) ~/ base;
+  if (frac == scale) {
+    frac = 0;
+    whole++;
+    if (whole == ratio) {
+      whole = 1;
+      i++;
+    }
+  }
+  final sign = bytes < 0 ? '-' : '';
+  final unit = switch (standard) {
+    ByteStandard.si => _siBytes[i],
+    ByteStandard.iec => _iecBytes[i],
+    ByteStandard.jedec => _jedecBytes[i],
+  };
+  if (frac == 0) return '$sign$whole $unit';
+  var digits = precision;
+  while (frac % 10 == 0) {
+    frac ~/= 10;
+    digits--;
+  }
+  final zeros = digits == 3
+      ? (frac < 10 ? '00' : (frac < 100 ? '0' : ''))
+      : (digits == 2 && frac < 10 ? '0' : '');
+  return '$sign$whole.$zeros$frac $unit';
 }
 
 double _seconds(String per) => switch (per) {

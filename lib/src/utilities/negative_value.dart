@@ -219,13 +219,13 @@ abstract class NegativeByteFormatter {
   /// Example:
   /// ```dart
   /// print(NegativeByteFormatter.format(-500000));
-  /// // "-488.28 KB" (default)
+  /// // "-500 KB" (default)
   ///
   /// print(NegativeByteFormatter.format(
   ///   -500000,
   ///   options: NegativeValueOptions.parentheses,
   /// ));
-  /// // "(488.28 KB)"
+  /// // "(500 KB)"
   /// ```
   static String format(
     double bytes, {
@@ -310,7 +310,7 @@ abstract class NegativeByteFormatter {
   /// Example:
   /// ```dart
   /// print(NegativeByteFormatter.formatComparison(1000000, 500000));
-  /// // "976.56 KB → 488.28 KB (-488.28 KB, -50.0%)"
+  /// // "1 MB → 500 KB (-500 KB, -50.0%)"
   /// ```
   static String formatComparison(
     double fromBytes,
@@ -361,7 +361,7 @@ abstract class NegativeByteFormatter {
   ///   SizeDelta(1000, 500),
   ///   SizeDelta(2000, 3000),
   /// ]));
-  /// // "Net: +512 B (1 increase, 1 decrease)"
+  /// // "Net: +500 B (1 increase, 1 decrease)"
   /// ```
   static String formatSummary(
     List<SizeDelta> deltas, {

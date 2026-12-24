@@ -177,8 +177,8 @@ void main() {
   group('ByteConstants', () {
     group('physical media', () {
       test('floppy disk values', () {
-        expect(ByteConstants.floppy144.kiloBytes, closeTo(1440, 0.01));
-        expect(ByteConstants.floppy720.kiloBytes, closeTo(720, 0.01));
+        expect(ByteConstants.floppy144.kibiBytes, closeTo(1440, 0.01));
+        expect(ByteConstants.floppy720.kibiBytes, closeTo(720, 0.01));
       });
 
       test('CD values', () {
@@ -199,9 +199,9 @@ void main() {
 
     group('cloud limits', () {
       test('GitHub limits', () {
-        expect(ByteConstants.githubMaxFile.megaBytes, closeTo(100, 0.01));
+        expect(ByteConstants.githubMaxFile.mebiBytes, closeTo(100, 0.01));
         expect(
-            ByteConstants.githubLargeFileWarning.megaBytes, closeTo(50, 0.01));
+            ByteConstants.githubLargeFileWarning.mebiBytes, closeTo(50, 0.01));
       });
 
       test('email limits', () {

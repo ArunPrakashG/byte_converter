@@ -12,7 +12,7 @@ class ByteFormatOptions {
   /// Creates options for humanizing values into text with unit scaling rules.
   const ByteFormatOptions({
     this.standard = ByteStandard.si,
-    this.useBytes = false,
+    this.useBytes,
     this.precision = 2,
     this.showSpace = true,
     this.nonBreakingSpace = false,
@@ -38,8 +38,9 @@ class ByteFormatOptions {
   /// Unit standard to use when formatting.
   final ByteStandard standard;
 
-  /// When true, format bytes instead of bits.
-  final bool useBytes;
+  /// True for bytes, false for bits. When left out, sizes are written in bytes
+  /// and data rates in bits.
+  final bool? useBytes;
 
   /// Legacy precision for fixed fraction digits when min/max are not set.
   final int precision;
@@ -113,7 +114,7 @@ class ByteFormatOptions {
   String toString() {
     final parts = <String>[];
     if (standard != ByteStandard.si) parts.add('standard=$standard');
-    if (useBytes) parts.add('useBytes=true');
+    if (useBytes != null) parts.add('useBytes=$useBytes');
     if (precision != 2) parts.add('precision=$precision');
     if (!showSpace) parts.add('showSpace=false');
     if (fullForm) parts.add('fullForm=true');

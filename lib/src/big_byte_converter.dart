@@ -484,7 +484,7 @@ class BigByteConverter implements Comparable<BigByteConverter> {
   String toHumanReadableAutoWith(ByteFormatOptions options) =>
       toHumanReadableAuto(
         standard: options.standard,
-        useBits: !options.useBytes,
+        useBits: !(options.useBytes ?? true),
         precision: options.precision,
         showSpace: options.showSpace,
         nonBreakingSpace: options.nonBreakingSpace,
